@@ -8,6 +8,11 @@ class SurfGroupVisibilityTest < ActionDispatch::IntegrationTest
     hidden = create_group(owner: owner)
     hidden_event = create_event(group: hidden, owner: owner, status: "published")
     ENV["SURF_GROUP_IDS"] = " #{allowed.id}, #{allowed.id} "
+    OauthConfig.stub(:provider, "surf") do
+      host! "surf.juluo.xyz"
+      get "/api/v1/groups/#{hidden.id}", headers: auth_headers(owner)
+      assert_response :not_found
+    end
     host! "surf.soda.fan"
     get "/api/v1/groups/directory", params: {limit: 1}
     assert_response :success
