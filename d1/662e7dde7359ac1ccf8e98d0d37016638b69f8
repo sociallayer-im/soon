@@ -1,0 +1,21 @@
+app/models/surf_group_visibility.rb
+  s_ae1b3622fa26f6::t_2a52c63bd24f3a 10
+test/integration/surf_group_visibility_test.rb
+  s_ae1b3622fa26f6::t_f9e66bf2d1ef91 11-15
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d1662e7dde7359ac1ccf8e98d0d37016638b69f8",
+  "prompts": {},
+  "sessions": {
+    "s_ae1b3622fa26f6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1913c-2175-7e80-bd56-a7d97d829826",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "jiangplus <jiang.plus.times@gmail.com>"
+    }
+  }
+}
