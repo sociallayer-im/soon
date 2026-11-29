@@ -1,0 +1,27 @@
+app/controllers/api/v1/tickets_controller.rb
+  s_ae1b3622fa26f6::t_fc93614e03f971 493-495
+app/models/group_pass_invitation_delivery.rb
+  s_ae1b3622fa26f6::t_85ca99f98f70f0 1-30
+db/migrate/20261129040000_create_group_pass_invitation_deliveries.rb
+  s_ae1b3622fa26f6::t_59aea5f9b18f5d 1-8
+db/schema.rb
+  s_ae1b3622fa26f6::t_00b876fad146c9 13,637-640
+test/controllers/api/v1/week_pass_invitation_test.rb
+  s_ae1b3622fa26f6::t_e2453ba2be3d2f 35-41,47-53
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "277b61f68330be840a3810a8036dc41d2f44d690",
+  "prompts": {},
+  "sessions": {
+    "s_ae1b3622fa26f6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1913c-2175-7e80-bd56-a7d97d829826",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "jiangplus <jiang.plus.times@gmail.com>"
+    }
+  }
+}
