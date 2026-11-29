@@ -490,9 +490,9 @@ class Api::V1::TicketsController < Api::BaseController
     results = user ? user.with_lock(&grant) : grant.call
 
     if send_invite_email
-      GroupMailer.group_pass_invite(
-        group_id: group.id, recipient: email, ticket_ids: results.pluck(:ticket_id), message: params[:message].to_s
-      ).deliver_later
+      GroupPassInvitationDelivery.enqueue_once!(
+        group: group, recipient: email, ticket_ids: results.pluck(:ticket_id), message: params[:message].to_s
+      )
     end
 
     render json: { result: "ok", grants: results }

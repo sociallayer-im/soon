@@ -32,10 +32,24 @@ class Api::V1::WeekPassInvitationTest < ActionDispatch::IntegrationTest
     assert_includes mail.text_part.decoded, "Week Two"
     assert_includes mail.text_part.decoded, "See you soon"
 
+    assert_no_enqueued_jobs(only: MailDeliveryJob) do
+      post "/api/v1/tickets/invite_group_passes",
+        params: { group_id: @group.id, email: email.upcase, ticket_ids: ids.reverse },
+        headers: auth_headers(@owner), as: :json
+      assert_response :ok
+    end
+
     AuthCode.create!(recipient: email, recipient_type: "email", context: "login", code: "123456")
     post "/api/v1/auth/verify_code", params: { email: email, code: "123456" }, as: :json
     assert_response :success
     user = User.find_by!(email: email)
     assert_equal ids.sort, TicketItem.active_group_passes(user.id, @group.id).pluck(:ticket_id).sort
+
+    assert_no_enqueued_jobs(only: MailDeliveryJob) do
+      post "/api/v1/tickets/invite_group_passes",
+        params: { group_id: @group.id, email: email, ticket_ids: ids },
+        headers: auth_headers(@owner), as: :json
+      assert_response :ok
+    end
   end
 end
