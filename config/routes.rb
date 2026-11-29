@@ -346,6 +346,7 @@ Rails.application.routes.draw do
       # stay stable: WeChat retries against it for 24 hours.
       post "webhooks/wechat/:wechat_pay_setting_id", to: "wechat_pay_webhooks#create"
       post "tickets/add_group_ticket_item",   to: "tickets#add_group_ticket_item"
+      post "tickets/invite_group_passes",   to: "tickets#invite_group_passes"
       get  "tickets/list_group_ticket_types", to: "tickets#list_group_ticket_types"
       post "tickets/set_coupon",              to: "tickets#set_coupon"
       get  "tickets/check_coupon",            to: "tickets#check_coupon"

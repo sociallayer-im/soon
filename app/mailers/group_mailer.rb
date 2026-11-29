@@ -8,6 +8,14 @@ class GroupMailer < ApplicationMailer
     mail(to: @invite.receiver_address, subject: "You're invited to join #{@group.display_name}")
   end
 
+  def group_pass_invite(group_id:, recipient:, ticket_ids:, message:)
+    @group = Group.find(group_id)
+    @passes = @group.tickets.where(id: ticket_ids).order(:start_date, :title)
+    @message = message
+    @group_url = "#{WEB_URL}/group/#{@group.name}"
+    mail(to: recipient, subject: "Your passes for #{@group.display_name}")
+  end
+
   # A manager's broadcast to the group's members (the "email members" page).
   # Subject/content are manager-authored; content is plain text.
   def member_broadcast(group_id:, subject:, content:, recipient:)

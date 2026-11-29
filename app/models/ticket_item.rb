@@ -76,6 +76,11 @@ class TicketItem < ApplicationRecord
     Ticketing::Activity.record!(self, action, source: source, actor: actor, reason: reason, **metadata)
   end
 
+  scope :active_group_passes, ->(user_id, group_id) {
+    where(user_id: user_id, group_id: group_id, ticket_type: "group",
+      status: %w[succeeded partially_refunded]).includes(:ticket)
+  }
+
   # Only meaningful for group tickets: checks whether this ticket's date/track
   # restrictions grant access to a specific event within the group.
   def check_permission(event)
