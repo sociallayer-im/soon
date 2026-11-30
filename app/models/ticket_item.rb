@@ -78,7 +78,7 @@ class TicketItem < ApplicationRecord
 
   scope :active_group_passes, ->(user_id, group_id) {
     where(user_id: user_id, group_id: group_id, ticket_type: "group",
-      status: %w[succeeded partially_refunded]).includes(:ticket)
+      status: %w[succeeded partially_refunded], group_pass_revoked_at: nil).includes(:ticket)
   }
 
   # Only meaningful for group tickets: checks whether this ticket's date/track
@@ -106,6 +106,24 @@ class TicketItem < ApplicationRecord
     end
 
     true
+  end
+
+  def self_service_deadline
+    start = event&.local_start
+    return unless ticket_type == "event" && start
+
+    date = start.to_date - 1
+    start.time_zone.local(date.year, date.month, date.day)
+  end
+
+  def cancel_free_ticket!(actor:, deadline:)
+    event&.lock!
+    holder = participant
+    transition!(:cancelled, source: "api", actor: actor, metadata: { self_service: true, deadline: deadline })
+    release_resources!
+    settle_participant!(holder) do
+      notify_self_service_cancellation(holder)
+    end
   end
 
   PaymentStillOpen = Class.new(StandardError)
@@ -206,6 +224,7 @@ class TicketItem < ApplicationRecord
     with_lock do
       next unless status == "pending"
 
+      event&.lock!
       closing_participant = participant
       transition!(new_status, source: source, actor: actor, participant_id: nil)
       release_resources!
@@ -223,12 +242,15 @@ class TicketItem < ApplicationRecord
   public def settle_participant!(target = participant)
     return unless target
 
-    live = TicketItem.where(participant_id: target.id, status: %w[pending succeeded partially_refunded disputed])
-                     .where.not(id: id)
-    if live.none? && !target.cancelled?
-      target.transition!(:cancelled)
-    else
-      target.refresh_payment_status!
+    target.with_lock do
+      live = TicketItem.where(participant_id: target.id, status: %w[pending succeeded partially_refunded disputed])
+                       .where.not(id: id)
+      if live.none? && !target.cancelled?
+        target.transition!(:cancelled)
+        yield if block_given?
+      else
+        target.refresh_payment_status!
+      end
     end
   end
 
@@ -237,13 +259,18 @@ class TicketItem < ApplicationRecord
   # releases the seat/coupon/count, cancels the participant, and revokes a
   # group-ticket auto-join membership; a partial refund moves money only.
   public def apply_refund_success!(refund, source: "webhook")
-    transaction do
+    with_lock do
+      next if refund.reload.status == "succeeded"
+
+      event&.lock! if refund.full_refund
       refund.update!(status: "succeeded")
       if refund.full_refund
         holder = participant
         transition!(:refunded, source: source, reason: refund.reason, metadata: { refund_id: refund.id })
         release_resources!
-        settle_participant!(holder)
+        settle_participant!(holder) do
+          notify_self_service_cancellation(holder, refund: refund) if refund.self_service?
+        end
         revoke_purchase_membership!
       else
         transition!(:partially_refunded, source: source, reason: refund.reason, metadata: { refund_id: refund.id })
@@ -251,10 +278,24 @@ class TicketItem < ApplicationRecord
     end
   end
 
+  def notify_self_service_cancellation(holder, refund: nil)
+    cancelled_at = holder.cancelled_at.iso8601
+    Activity.create!(item: holder, initiator: user, action: "registration/withdrawal_recorded",
+      payload: { event_id: event_id, user_id: user_id, status: "cancelled",
+        self_service: true, ticket_item_id: id, refund_id: refund&.id })
+    ActiveRecord.after_all_transactions_commit do
+      EventMailer.self_service_cancellation(ticket_item_id: id, participant_id: holder.id,
+        cancelled_at: cancelled_at, refund_id: refund&.id).deliver_later
+    end
+  end
+  private :notify_self_service_cancellation
+
   # Only the plain membership the purchase auto-join created — never an
   # owner/manager role the user holds for other reasons.
   public def revoke_purchase_membership!
     return unless ticket_type == "group" && group
+
+    return if TicketItem.active_group_passes(user_id, group.id).exists?
 
     group.memberships.find_by(user_id: user_id, role: "member")&.destroy
   end

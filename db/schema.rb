@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_30_090000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_30_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -768,6 +768,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_090000) do
     t.string "ref_id"
     t.boolean "require_event_approval", default: false, null: false
     t.string "requirement_tag_list", default: [], array: true
+    t.boolean "self_service_ticket_refunds", default: false, null: false
     t.jsonb "social_links", default: {}
     t.date "start_date"
     t.string "timezone"
@@ -1224,6 +1225,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_090000) do
     t.integer "amount", null: false, comment: "minor units; equal to the item amount for a full refund"
     t.datetime "created_at", null: false
     t.string "currency", default: "usd", null: false
+    t.boolean "dispatch_recoverable", default: false, null: false
+    t.datetime "dispatch_started_at"
     t.text "error"
     t.boolean "full_refund", default: true, null: false, comment: "full refunds release the seat; partial move money only"
     t.string "provider_ref", comment: "Stripe re_… id"
@@ -1231,9 +1234,11 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_090000) do
     t.string "refundable_id"
     t.string "refundable_type", comment: "TicketItem | Order"
     t.string "requested_by_user_id", null: false
+    t.boolean "self_service", default: false, null: false
     t.string "status", default: "pending", null: false, comment: "pending | succeeded | failed"
     t.string "ticket_item_id"
     t.datetime "updated_at", null: false
+    t.index ["created_at"], name: "index_refunds_on_pending_dispatch", where: "(dispatch_recoverable AND ((status)::text = 'pending'::text))"
     t.index ["refundable_type", "refundable_id"], name: "index_refunds_on_refundable_type_and_refundable_id"
     t.index ["refundable_type", "refundable_id"], name: "index_refunds_one_live_full_refund_per_refundable", unique: true, where: "(full_refund AND ((status)::text = ANY (ARRAY[('pending'::character varying)::text, ('succeeded'::character varying)::text])))"
     t.index ["ticket_item_id"], name: "index_refunds_on_ticket_item_id"
@@ -1439,9 +1444,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_090000) do
     t.integer "discount_value"
     t.string "event_id"
     t.string "group_id"
+    t.datetime "group_pass_revoked_at"
+    t.boolean "inventory_reserved", default: true, null: false
     t.decimal "original_price", precision: 40
     t.datetime "paid_at"
-    t.boolean "inventory_reserved", default: true, null: false
     t.string "participant_id"
     t.string "payment_method_id"
     t.string "payment_provider", comment: "stripe | evm | free"

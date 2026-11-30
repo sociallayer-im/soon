@@ -81,7 +81,7 @@ class Api::V1::TicketsStripeFlowTest < ActionDispatch::IntegrationTest
     item = create_order(status: "succeeded", txhash: "pi_1")
 
     captured = nil
-    fake = ->(setting, payment_intent:, amount:, idempotency_key:) {
+    fake = ->(setting, payment_intent:, amount:, idempotency_key:, metadata:) {
       captured = { setting: setting, intent: payment_intent, amount: amount, key: idempotency_key }
       OpenStruct.new(id: "re_1")
     }
@@ -101,7 +101,7 @@ class Api::V1::TicketsStripeFlowTest < ActionDispatch::IntegrationTest
     assert_equal "succeeded", item.reload.status
   end
 
-  test "a co-host can refund; a group manager (non-co-host) cannot; group owner can for group tickets" do
+  test "co-hosts and group managers can refund event tickets; group owners can refund group tickets" do
     item = create_order(status: "succeeded", txhash: "pi_2")
     cohost = create_user
     EventRole.create!(event: @event, item_type: "User", item_id: cohost.id, role: "co_host", display_name: cohost.name)
@@ -110,9 +110,10 @@ class Api::V1::TicketsStripeFlowTest < ActionDispatch::IntegrationTest
 
     StripeGateway.stub :create_refund, OpenStruct.new(id: "re_x") do
       post "/api/v1/tickets/#{item.id}/refund", headers: auth_headers(manager)
-      assert_response :forbidden
+      assert_response :success
 
-      post "/api/v1/tickets/#{item.id}/refund", headers: auth_headers(cohost)
+      cohost_item = create_order(status: "succeeded", txhash: "pi_cohost")
+      post "/api/v1/tickets/#{cohost_item.id}/refund", headers: auth_headers(cohost)
       assert_response :success
     end
 
@@ -173,7 +174,7 @@ class Api::V1::TicketsStripeFlowTest < ActionDispatch::IntegrationTest
 
   test "a stripe error marks the refund failed instead of leaving a stuck pending row" do
     item = create_order(status: "succeeded", txhash: "pi_7")
-    boom = ->(*) { raise Stripe::APIError.new("kaput") }
+    boom = ->(*) { raise Stripe::InvalidRequestError.new("kaput", "amount") }
     StripeGateway.stub :create_refund, boom do
       post "/api/v1/tickets/#{item.id}/refund", headers: auth_headers(@owner)
     end

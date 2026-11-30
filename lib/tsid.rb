@@ -16,12 +16,13 @@ module Tsid
         @clock_id = clock_id || rand(2**CLOCK_ID_BITS)
         @clock_id &= (2**CLOCK_ID_BITS - 1) # Ensure it fits in 10 bits
         @last_timestamp = 0
+        @mutex = Mutex.new
       end
 
       # Generate a new TSID
       def generate(timestamp = nil)
         timestamp_us = get_timestamp_us(timestamp)
-        ensure_monotonicity(timestamp_us)
+        timestamp_us = ensure_monotonicity(timestamp_us)
 
         integer = (timestamp_us << CLOCK_ID_BITS) | @clock_id
         encode(integer)
@@ -29,7 +30,7 @@ module Tsid
 
       def generate_int()
         timestamp_us = get_timestamp_us()
-        ensure_monotonicity(timestamp_us)
+        timestamp_us = ensure_monotonicity(timestamp_us)
 
         integer = (timestamp_us << CLOCK_ID_BITS) | @clock_id
         encode(integer)
@@ -64,11 +65,9 @@ module Tsid
 
       # Ensure monotonicity even if called multiple times in the same microsecond
       def ensure_monotonicity(timestamp_us)
-        if timestamp_us <= @last_timestamp
-          timestamp_us = @last_timestamp + 1
+        @mutex.synchronize do
+          @last_timestamp = [timestamp_us, @last_timestamp + 1].max
         end
-        @last_timestamp = timestamp_us
-        timestamp_us
       end
 
       # Encode an integer as a base32-sortable string

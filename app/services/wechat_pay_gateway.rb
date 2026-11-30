@@ -159,6 +159,15 @@ class WechatPayGateway
     request(:post, "/v3/refund/domestic/refunds", setting: setting, body: body)
   end
 
+  def self.query_refund(setting, refund_id)
+    reject_partner_mode!(setting)
+    request(:get, "/v3/refund/domestic/refunds/#{refund_id}", setting: setting)
+  rescue Error => e
+    return { "missing" => true } if e.status == 404 && e.code == "RESOURCE_NOT_EXISTS"
+
+    raise
+  end
+
   # ---- callbacks ----
 
   # Verifies a callback's signature against the merchant's WeChat Pay public

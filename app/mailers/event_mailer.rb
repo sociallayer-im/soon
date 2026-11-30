@@ -67,6 +67,19 @@ class EventMailer < ApplicationMailer
     mail(to: recipient, subject: "Updated — #{@event.title}")
   end
 
+  def self_service_cancellation(ticket_item_id:, participant_id:, cancelled_at:, refund_id: nil)
+    order = TicketItem.find(ticket_item_id)
+    @event = order.event
+    recipient = @event.owner.email
+    return if recipient.blank?
+
+    @participant = Participant.find(participant_id)
+    @cancelled_at = Time.iso8601(cancelled_at).in_time_zone(@event.event_timezone)
+    @refund = order.refunds.find(refund_id) if refund_id
+    @payment_provider = order.payment_provider == "wechat" ? "WeChat Pay" : "Stripe"
+    mail(to: recipient, subject: "Registration cancelled — #{@event.title}")
+  end
+
   private
 
   # iTIP requires text/calendar with the METHOD as a MIME parameter for a client

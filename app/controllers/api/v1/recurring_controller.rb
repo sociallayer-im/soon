@@ -1,4 +1,6 @@
 class Api::V1::RecurringController < Api::BaseController
+  include EventPublication
+
   EventCancellationInProgress = Class.new(StandardError)
 
   # A recurring series belongs to a public event page (the "Repeating Events"
@@ -48,48 +50,34 @@ class Api::V1::RecurringController < Api::BaseController
     return render_error("invalid start_time/end_time") unless start_time && end_time && end_time > start_time
     duration = end_time - start_time
 
-    venue = params[:venue_id].present? ? resolve_venue(group) : nil
-    return if performed?
-
     occurrences = occurrence_starts(start_time, count, interval)
-
-    # `zone` (already resolved above with the request→group fallback) is the
-    # one canonical timezone source for this series — used for the occurrence
-    # times themselves, the availability check, and persisted onto both the
-    # Recurring and every Event it creates, so a later edit (see #update)
-    # reading event.timezone always finds the exact zone this series was
-    # actually created in, not a re-derived (and possibly since-changed)
-    # group timezone.
-    if venue
-      occurrences.each do |occ_start|
-        ok, message = venue.check_availability(occ_start, occ_start + duration, zone.name)
-        return render_error("#{message} (#{occ_start.to_date})") unless ok
-      end
-    end
+    attrs = event_attributes
 
     recurring = nil
     ActiveRecord::Base.transaction do
+      venue = Venue.lock.find_by(id: params[:venue_id]) if params[:venue_id].present?
       recurring = Recurring.create!(
         start_time: start_time, end_time: occurrences.last + duration,
         interval: interval, event_count: count, timezone: zone.name
       )
       occurrences.each do |occ_start|
-        event = Event.new(event_attributes.merge(
+        event = Event.new(attrs.merge(
           group: group, owner: current_user, recurring_id: recurring.id,
-          venue_id: venue&.id, start_time: occ_start, end_time: occ_start + duration,
+          venue_id: params[:venue_id].presence, start_time: occ_start, end_time: occ_start + duration,
           timezone: zone.name
         ))
-        if ticket_required
-          authorize event, :create?
-          if group.require_event_approval && event.status != "draft" && !GroupPolicy.new(current_user, group).manage?
-            event.status = "pending"
-          end
+        authorize event, :create? if ticket_required
+        apply_publication_review(event, attrs[:status])
+        if (error = reference_error(event, venue: venue))
+          raise InvalidBooking, "#{error} (#{occ_start.to_date})"
         end
         event.save!
       end
     end
 
     render json: RecurringBlueprint.render(recurring.reload, view: :with_events), status: :created
+  rescue InvalidBooking => e
+    render_error(e.message)
   rescue ActiveRecord::RecordInvalid => e
     render_error(e.record.errors.full_messages.join(", "))
   end
@@ -106,47 +94,51 @@ class Api::V1::RecurringController < Api::BaseController
   def update
     events = selected_events(params[:recurring_id], selector: params[:selector], pivot_id: params[:after_event_id])
     return if performed?
-    authorize events.first, :update?
 
     start_diff = params[:start_time_diff].to_i
     end_diff   = params[:end_time_diff].to_i
 
-    new_venue = params[:venue_id].present? ?
-      resolve_venue(events.first.group, current_venue_id: events.first.venue_id) : nil
-    return if performed?
-    # Resolved once, up front, same as #create — so the check below and what
-    # actually gets persisted (via event_attributes, which already includes
-    # :timezone when the request sends one) never disagree.
-    new_tz = params[:timezone].presence
-
-    events.each do |event|
-      venue = new_venue || event.venue
-      next unless venue
-
-      s = event.start_time + start_diff.seconds
-      e = event.end_time + end_diff.seconds
-      ok, message = venue.check_availability(s, e, new_tz || event.timezone, event.id)
-      return render_error(message) unless ok
-    end
-
     attrs = event_attributes
-    return render_error("use the cancellation endpoint") if %w[cancelling cancelled].include?(attrs[:status]) || (attrs.key?(:status) && events.any?(&:cancellation_started?))
+    return render_error("use the cancellation endpoint") if %w[cancelling cancelled].include?(attrs[:status])
+
     ActiveRecord::Base.transaction do
-      events.sort_by(&:id).each do |event|
-        event.lock!
+      events.sort_by(&:id).each(&:lock!)
+      events.each do |event|
+        authorize event, :update?
         if attrs.key?(:status) && event.cancellation_started?
           raise EventCancellationInProgress, "use the cancellation endpoint"
         end
-        changes = attrs.dup
-        changes[:start_time] = event.start_time + start_diff.seconds if params.key?(:start_time_diff)
-        changes[:end_time]   = event.end_time + end_diff.seconds if params.key?(:end_time_diff)
-        changes[:venue_id]   = new_venue.id if new_venue
-        event.update!(changes)
+
+        event.assign_attributes(attrs)
+        event.start_time += start_diff.seconds if params.key?(:start_time_diff)
+        event.end_time += end_diff.seconds if params.key?(:end_time_diff)
+        event.venue_id = params[:venue_id] if params.key?(:venue_id)
+        apply_publication_review(event)
+      end
+
+      venues = Venue.where(id: events.map(&:venue_id).compact).order(:id).lock.index_by(&:id)
+      event_ids = events.map(&:id)
+      events.each do |event|
+        if (error = reference_error(event, venue: venues[event.venue_id], exclude_event_ids: event_ids))
+          raise InvalidBooking, error
+        end
+      end
+      events.select { |event| event.venue_id && !event.cancelled? }.group_by(&:venue_id).each_value do |bookings|
+        bookings.sort_by(&:start_time).each_cons(2) do |earlier, later|
+          raise InvalidBooking, "venue is already booked for this time" if earlier.end_time > later.start_time
+        end
+      end
+
+      events.each do |event|
+        event.save!
+        if event.saved_change_to_max_participant? || event.saved_change_to_venue_id? || event.saved_change_to_status?
+          event.promote_waitlist!(initiator: current_user)
+        end
       end
     end
 
     render json: RecurringBlueprint.render(Recurring.find(params[:recurring_id]), view: :with_events)
-  rescue EventCancellationInProgress => e
+  rescue EventCancellationInProgress, InvalidBooking => e
     render_error(e.message)
   rescue ActiveRecord::RecordInvalid => e
     render_error(e.record.errors.full_messages.join(", "))
@@ -194,19 +186,6 @@ class Api::V1::RecurringController < Api::BaseController
       return nil
     end
     events
-  end
-
-  # current_venue_id is the venue the series is already sitting in. An archived
-  # venue is only acceptable as "unchanged" — the client resubmits the whole
-  # form, so venue_id comes back on a time-only edit too, and rejecting it there
-  # would make a series whose venue was later removed permanently uneditable.
-  # Moving a series INTO an archived venue is still refused. Mirrors
-  # EventsController#reference_error's venue_id_changed? guard.
-  def resolve_venue(group, current_venue_id: nil)
-    venue = Venue.find_by(id: params[:venue_id], group_id: group.venue_group_ids)
-    venue = nil if venue&.archived? && venue.id != current_venue_id
-    render_error("venue does not belong to this group") unless venue
-    venue
   end
 
   # Advance in the start_time's own zone. On a TimeWithZone, advance(:weeks/:months)

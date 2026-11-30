@@ -87,12 +87,15 @@ class Api::V1::TicketsController < Api::BaseController
   end
 
   def create_rsvp
-    unless EventPolicy.new(current_user, @event).group_pass_allows_join?
-      return render_error("a group pass valid for this event is required", status: :forbidden)
-    end
-
     return render_error("event closed") if %w[closed cancelling cancelled].include?(@event.status)
     return render_error("event ended") if Rails.env.production? && @event.end_time && @event.end_time + 1.hour < Time.current
+
+    policy = EventPolicy.new(current_user, @event)
+    unless @event.group_ticket_event? || policy.join?
+      message = policy.group_pass_required? ? "a group pass valid for this event is required" : "you are not allowed to join this event"
+      return render_error(message, status: :forbidden)
+    end
+
     participant = Participant.find_by(event: @event, user: current_user)
     if !participant&.seated? && (error = @event.participant_capacity_error)
       return render_error(error)
@@ -382,76 +385,81 @@ class Api::V1::TicketsController < Api::BaseController
     render_error("wechat pay error: #{e.message}")
   end
 
-  # POST /api/v1/tickets/:ticket_item_id/refund  {amount?, reason?}
-  #
-  # Organizer-initiated only (decision #12). Writes a pending Refund and asks
-  # the provider; the provider's own callback (or reconciliation) finalizes it
-  # and applies the side effects — never synchronously, refunds fail async on
-  # both rails.
+  # POST /api/v1/tickets/:ticket_item_id/self_service_cancel
+  def self_service_cancel
+    item = TicketItem.find_by(id: params[:ticket_item_id], user_id: current_user.id)
+    return render_not_found unless item
+
+    request_refund(item, self_service: true)
+  end
+
+  # POST /api/v1/tickets/:ticket_item_id/refund
   def refund
-    ticket_item = TicketItem.find_by(id: params[:ticket_item_id])
-    return render_error("ticket_item not found") unless ticket_item
+    item = TicketItem.find_by(id: params[:ticket_item_id])
+    return render_error("ticket_item not found") unless item
+    return render_not_found if item.payment_provider == "stripe" && !stripe_enabled?
+    return render_not_found if item.payment_provider == "wechat" && !wechat_pay_enabled?
+    return render_error("only card and WeChat orders can be refunded here") unless fiat_refund_enabled?(item)
 
-    # The rail decides which deployment gate applies. Checked before authorize
-    # so a disabled rail is indistinguishable from a missing route, which is
-    # the point of gating it.
-    case ticket_item.payment_provider
-    when "stripe" then return render_not_found unless stripe_enabled?
-    when "wechat" then return render_not_found unless wechat_pay_enabled?
-    else return render_error("only card and WeChat orders can be refunded here")
-    end
+    authorize item, :refund?
+    request_refund(item)
+  end
 
-    authorize ticket_item, :refund?
-    unless %w[succeeded partially_refunded].include?(ticket_item.status)
-      return render_error("ticket_item is not refundable (status: #{ticket_item.status})")
-    end
-    return render_error("order has no captured payment reference") if ticket_item.txhash.blank?
+  def request_refund(ticket_item, self_service: false)
+    refund = ticket_item.with_lock do
+      ticket_item.event&.lock! if self_service
+      if self_service
+        eligibility = self_service_cancellation(ticket_item)
+        unless eligibility&.fetch(:status) == "available"
+          return render json: { error: "self-service cancellation is unavailable",
+            code: eligibility&.fetch(:status) || "unavailable" }, status: :unprocessable_entity
+        end
 
-    setting = refund_setting(ticket_item)
-    return render_error("the collecting account is no longer available") unless setting
+        if ticket_item.amount.to_i.zero?
+          ticket_item.cancel_free_ticket!(actor: current_user, deadline: eligibility[:deadline])
+          next nil
+        end
+      end
 
-    # Pending refunds count against the balance too — the provider would
-    # ultimately reject an over-refund, but two in-flight partials must not
-    # both claim the same remainder (and full/partial labeling depends on it).
-    refunded_so_far = ticket_item.refunds.where(status: %w[pending succeeded]).sum(:amount)
-    remaining = ticket_item.amount.to_i - refunded_so_far
-    amount = params[:amount].present? ? params[:amount].to_i : remaining
-    return render_error("invalid refund amount") unless amount.positive? && amount <= remaining
+      unless %w[succeeded partially_refunded].include?(ticket_item.status)
+        return render_error("ticket_item is not refundable (status: #{ticket_item.status})")
+      end
+      return render_error("order has no captured payment reference") if ticket_item.txhash.blank?
 
-    refund = ticket_item.refunds.create!(
-      requested_by: current_user, amount: amount,
-      currency: ticket_item.currency || (ticket_item.payment_provider == "wechat" ? "cny" : "usd"),
-      full_refund: amount == remaining, reason: params[:reason].presence
-    )
-    ticket_item.record_activity!("refund_requested", source: "api", actor: current_user,
-      reason: refund.reason, refund_id: refund.id, amount: refund.amount,
-      currency: refund.currency, full_refund: refund.full_refund)
-    begin
-      refund.update!(provider_ref: send_refund(ticket_item, setting, refund))
-      render json: { result: "ok", refund_id: refund.id, status: refund.status }
-    rescue WechatPayGateway::Unreachable, Stripe::APIConnectionError => e
-      # The refund was SENT; we just could not read the answer. Leaving the row
-      # pending is the only safe state: the provider's callback settles it by
-      # out_refund_no, and the reconciliation job catches it otherwise.
-      #
-      # Marking it failed here — which is what happened before this branch
-      # existed — would be a lie in the dangerous direction. The organizer
-      # sees a failure, clicks again, and a partial refund goes out twice.
-      # (A full one is caught by the one-live-full-refund index; a partial one
-      # is not.)
+      setting = Ticketing::RefundDispatch.setting_for(ticket_item)
+      return render_error("the collecting account is no longer available") unless setting
+
+      refunds = ticket_item.refunds
+      if refunds.exists?(self_service: true, status: "pending")
+        return render_error("a refund for this order is already in progress")
+      end
+      remaining = ticket_item.amount.to_i - refunds.where(status: %w[pending succeeded]).sum(:amount)
+      amount = !self_service && params[:amount].present? ? params[:amount].to_i : remaining
+      return render_error("invalid refund amount") unless amount.positive? && amount <= remaining
+
+      refund = refunds.create!(
+        requested_by: current_user, amount: amount, self_service: self_service, dispatch_recoverable: true,
+        currency: ticket_item.currency || (ticket_item.payment_provider == "wechat" ? "cny" : "usd"),
+        full_refund: amount == remaining, reason: self_service ? nil : params[:reason].presence
+      )
       ticket_item.record_activity!("refund_requested", source: "api", actor: current_user,
-        reason: "provider response unreadable — awaiting callback", refund_id: refund.id)
-      Rails.logger.warn("[refund] #{refund.id} sent but unconfirmed: #{e.message}")
-      render json: { result: "ok", refund_id: refund.id, status: refund.status, awaiting_confirmation: true }
-    rescue Stripe::StripeError, WechatPayGateway::Error => e
-      # The provider answered and refused. Nothing moved, so this is safe to
-      # record as failed — which also frees the one-live-full-refund index for
-      # a retry.
-      refund.update!(status: "failed", error: e.message)
-      ticket_item.record_activity!("refund_failed", source: "api", actor: current_user,
-        reason: e.message, refund_id: refund.id)
-      render_error("refund failed: #{e.message}")
+        reason: refund.reason, refund_id: refund.id, amount: refund.amount,
+        currency: refund.currency, full_refund: refund.full_refund,
+        self_service: self_service, deadline: eligibility&.fetch(:deadline))
+      refund
     end
+    return render json: { result: "ok", status: "cancelled" } unless refund
+
+    result = Ticketing::RefundDispatch.new(refund).send_request
+    if result == :failed
+      return render json: { error: "Refund could not be submitted", code: "refund_failed" },
+        status: :unprocessable_entity if self_service
+
+      return render_error("refund failed: #{refund.reload.error}")
+    end
+
+    render json: { result: "ok", refund_id: refund.id, status: refund.reload.status,
+      awaiting_confirmation: result == :uncertain }
   rescue ActiveRecord::RecordNotUnique
     render_error("a refund for this order is already in progress")
   end
@@ -535,6 +543,53 @@ class Api::V1::TicketsController < Api::BaseController
     render_error(e.message)
   end
 
+  def update_group_passes
+    group = Group.resolve!(params[:group_id])
+    authorize group, :manage?, policy_class: GroupPolicy
+
+    add_ids = params.fetch(:add_ticket_ids, [])
+    revoke_ids = params.fetch(:revoke_ticket_item_ids, [])
+    valid_ids = [add_ids, revoke_ids].all? do |ids|
+      ids.is_a?(Array) && ids.size <= 50 && ids.all? { |id| id.is_a?(String) && id.present? }
+    end
+    return render_error("provide up to 50 IDs per operation and at least one change") unless valid_ids && (add_ids.any? || revoke_ids.any?)
+
+    reason = params[:reason]
+    return render_error("reason must be text") unless reason.nil? || reason.is_a?(String)
+
+    user = User.find(params[:user_id])
+    results = user.with_lock do
+      group.with_lock do
+        return render_not_found unless group.memberships.exists?(user: user)
+        return render_error("a verified account email is required to grant passes") if add_ids.any? && user.email.blank?
+
+        tickets = group.tickets.where(event_id: group.group_ticket_event_id, ticket_type: "group", id: add_ids).index_by(&:id)
+        items = TicketItem.where(user: user, group: group, ticket_type: "group", id: revoke_ids).order(:id).lock.index_by(&:id)
+        return render_error("one or more ticket types do not belong to this group's ticket event") unless (add_ids - tickets.keys).empty?
+        unless (revoke_ids - items.keys).empty? && items.values.all? { |item| item.group_pass_revoked_at || %w[succeeded partially_refunded].include?(item.status) }
+          return render_error("only held group passes belonging to this member can be revoked")
+        end
+
+        revocations = revoke_ids.uniq.map do |id|
+          item = items.fetch(id)
+          if item.group_pass_revoked_at
+            { ticket_item_id: id, status: "already_revoked" }
+          else
+            item.update!(group_pass_revoked_at: Time.current)
+            item.ticketing_activities.create!(action: "group_pass_revoked", source: "api", actor: current_user, reason: reason)
+            { ticket_item_id: id, status: "revoked" }
+          end
+        end
+
+        grants = add_ids.uniq.map { |id| grant_group_pass!(group, tickets.fetch(id), user.email.strip.downcase, user, reason: reason) }
+        { grants: grants, revocations: revocations }
+      end
+    end
+    render json: results
+  rescue TicketItem::InvalidTransition, ActiveRecord::RecordInvalid => e
+    render_error(e.message)
+  end
+
   # POST /api/v1/tickets/set_coupon
   def set_coupon
     event = Event.find(params[:event_id])
@@ -594,6 +649,38 @@ class Api::V1::TicketsController < Api::BaseController
     render json: { coupon_id: coupon.id, amount: amount }
   end
 
+  private :request_refund
+
+  def fiat_refund_enabled?(item)
+    (item.payment_provider == "stripe" && stripe_enabled?) ||
+      (item.payment_provider == "wechat" && wechat_pay_enabled?)
+  end
+
+  def self_service_cancellation(item)
+    deadline = item.self_service_deadline
+    return unless deadline && item.event.group&.self_service_ticket_refunds?
+    return unless %w[succeeded partially_refunded].include?(item.status)
+    return unless item.participant && !item.participant.cancelled?
+    return if item.event.cancellation_started?
+
+    refunds = item.refunds.to_a
+    remaining = item.amount.to_i - refunds.select { |refund| refund.status == "succeeded" }.sum(&:amount)
+    status = if refunds.any? { |refund| refund.status == "pending" }
+      "pending"
+    elsif Time.current >= deadline
+      "deadline_passed"
+    elsif item.amount.to_i.zero? ||
+        (remaining.positive? && fiat_refund_enabled?(item) && item.txhash.present?)
+      "available"
+    else
+      "unavailable"
+    end
+    { status: status, deadline: deadline, timezone: deadline.time_zone.tzinfo.name,
+      amount: remaining, currency: item.currency || (item.payment_provider == "wechat" ? "cny" : "usd"),
+      payment_provider: item.payment_provider }
+  end
+  private :fiat_refund_enabled?, :self_service_cancellation
+
   # GET /api/v1/tickets/list?profile_handle=&event_id=
   def list
     if params[:profile_handle].present?
@@ -609,10 +696,19 @@ class Api::V1::TicketsController < Api::BaseController
     end
     items = items.where(status: params[:status]) if params[:status].present?
 
-    # Managers get the fuller shape — refunds and the timestamps their order
-    # list reconstructs a history from. A buyer looking at their own orders
-    # gets the plain view: the refund rows carry who requested them and why,
-    # which is organizer-facing.
+    if params[:profile_handle].present? && user.id == current_user.id
+      manager = event_manager?(params[:event_id])
+      view = manager ? :order_detail : :with_profile
+      own_items = items.includes(:user, :participant, :refunds, event: :group)
+      own_items = own_items.includes(:ticket, refunds: :requested_by, ticketing_activities: :actor) if manager
+      rows = own_items.order(created_at: :desc).map do |item|
+        TicketItemBlueprint.render_as_hash(item, view: view).merge(
+          self_service_cancellation: self_service_cancellation(item)
+        )
+      end
+      return render json: rows
+    end
+
     if event_manager?(params[:event_id])
       return render json: TicketItemBlueprint.render(
         items.includes(:user, :ticket, refunds: :requested_by, ticketing_activities: :actor)
@@ -688,21 +784,21 @@ class Api::V1::TicketsController < Api::BaseController
 
   private
 
-  def grant_group_pass!(group, ticket, email, user)
-    held = TicketItem.active_group_passes(user.id, group.id).exists?(ticket_id: ticket.id)
-    return { ticket_id: ticket.id.to_s, status: "already_held" } if held
+  def grant_group_pass!(group, ticket, email, user, reason: nil)
+    held = TicketItem.active_group_passes(user.id, group.id).find_by(ticket_id: ticket.id)
+    return { ticket_id: ticket.id.to_s, ticket_item_id: held.id.to_s, status: "already_held" } if held
 
     item = TicketItem.create_with(status: "succeeded", user: user, paid_at: Time.current).find_or_create_by!(
       event: ticket.event, ticket: ticket, selector_type: "email", selector_address: email,
-      ticket_type: "group", group: group, auth_type: "invite"
+      ticket_type: "group", group: group, auth_type: "invite", group_pass_revoked_at: nil
     )
     if item.previously_new_record?
-      item.record_activity!("ticket_granted", source: "api", actor: current_user)
+      item.record_activity!("ticket_granted", source: "api", actor: current_user, reason: reason)
     else
-      item.transition!(:succeeded, source: "api", actor: current_user, action: "ticket_granted",
+      item.transition!(:succeeded, source: "api", actor: current_user, action: "ticket_granted", reason: reason,
         user: user, paid_at: Time.current)
     end
-    { ticket_id: ticket.id.to_s, status: "granted" }
+    { ticket_id: ticket.id.to_s, ticket_item_id: item.id.to_s, status: "granted" }
   end
 
   def set_event
@@ -843,31 +939,6 @@ class Api::V1::TicketsController < Api::BaseController
     intent.status == "succeeded" && intent.amount.to_i >= ticket_item.amount.to_i
   rescue Stripe::StripeError
     false
-  end
-
-  # Always the account SNAPSHOTTED on the order, never the one currently
-  # configured: a rotated key or a re-installed merchant must not silently
-  # redirect a refund to somewhere the money never went (§2.1).
-  def refund_setting(ticket_item)
-    if ticket_item.payment_provider == "wechat"
-      WechatPaySetting.find_by(id: ticket_item.wechat_pay_setting_id)
-    else
-      StripeSetting.find_by(id: ticket_item.stripe_setting_id)
-    end
-  end
-
-  # Returns the provider's own refund reference.
-  def send_refund(ticket_item, setting, refund)
-    if ticket_item.payment_provider == "wechat"
-      # out_refund_no is refund.id, so WeChat's own dedupe on it plays the
-      # role Stripe's idempotency_key does.
-      WechatPayGateway.create_refund(setting, ticket_item, refund)["refund_id"]
-    else
-      StripeGateway.create_refund(
-        setting, payment_intent: ticket_item.txhash, amount: refund.amount,
-        idempotency_key: "refund-#{refund.id}"
-      ).id
-    end
   end
 
   # Asks WeChat directly, keyed by our own order id. A nil answer means the

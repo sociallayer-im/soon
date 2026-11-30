@@ -240,6 +240,21 @@ class Api::V1::EventsControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
   end
 
+  test "group browse excludes unlisted events even for the group owner" do
+    owner = create_user
+    group = create_group(owner: owner)
+    published = create_event(group: group, owner: owner, status: "published", visibility: "normal")
+    unlisted = create_event(group: group, owner: owner, status: "published", visibility: "unlisted")
+    group.update!(group_ticket_event: unlisted)
+
+    get "/api/v1/events", params: { group_id: group.id }, headers: auth_headers(owner)
+    assert_response :success
+    assert_equal [published.id], json_response["data"].map { |event| event["id"] }
+
+    get "/api/v1/events/#{unlisted.id}"
+    assert_response :success
+  end
+
   test "index does not leak draft or private events to ordinary members" do
     owner = create_user
     member = create_user

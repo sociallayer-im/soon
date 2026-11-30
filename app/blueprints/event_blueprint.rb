@@ -13,6 +13,9 @@ class EventBlueprint < Blueprinter::Base
   # ticket_price is the cheapest normal-ticket WeChat fiat price, in fen.
   # Null means that price does not exist. has_non_wechat_price is true when
   # any payment method is left out of that minimum.
+  field :has_tickets, if: ->(_n, _o, options) { options.key?(:attending_ids) } do |event|
+    event.tickets.any?
+  end
   field :ticket_price do |event|
     event.listed_ticket_price
   end

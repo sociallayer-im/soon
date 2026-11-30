@@ -8,6 +8,8 @@ class StripeGateway
     checkout.session.expired
     payment_intent.payment_failed
     charge.refunded
+    refund.updated
+    refund.failed
     charge.dispute.created
     charge.dispute.closed
   ].freeze
@@ -137,10 +139,14 @@ class StripeGateway
 
   # ---- refunds ----
 
-  def self.create_refund(setting, payment_intent:, amount:, idempotency_key:)
+  def self.create_refund(setting, payment_intent:, amount:, idempotency_key:, metadata: nil)
     ::Stripe::Refund.create(
-      { payment_intent: payment_intent, amount: amount },
+      { payment_intent: payment_intent, amount: amount, metadata: metadata }.compact,
       { api_key: setting.secret_key, idempotency_key: idempotency_key }
     )
+  end
+
+  def self.list_refunds(setting, payment_intent:)
+    ::Stripe::Refund.list({ payment_intent: payment_intent, limit: 100 }, { api_key: setting.secret_key })
   end
 end

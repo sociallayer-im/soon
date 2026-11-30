@@ -31,6 +31,7 @@ class Ticketing::Activity < ApplicationRecord
     dispute_lost
     coupon_redeemed
     ticket_granted
+    group_pass_revoked
     status_changed
   ].freeze
 

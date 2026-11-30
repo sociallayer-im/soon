@@ -3,6 +3,8 @@ class Api::V1::EventsController < Api::BaseController
   # whole event create back with a precise message.
   class InvalidChild < StandardError; end
 
+  include EventPublication
+
   # Event browsing/pages are public — EventPolicy/visible_to still hide
   # drafts/private events from anonymous viewers.
   skip_before_action :authenticate!, only: %i[index show]
@@ -42,15 +44,14 @@ class Api::V1::EventsController < Api::BaseController
     attrs = event_params.to_h
     group = Group.find_by(id: attrs[:group_id])
     gate_pinned!(attrs, group)
-    gate_approval!(attrs, group)
     normalize_times!(attrs, group: group)
     event = Event.new(attrs.merge(owner: current_user))
     authorize event
-    if (err = reference_error(event))
-      return render_error(err)
-    end
+    apply_publication_review(event, attrs[:status])
 
     ActiveRecord::Base.transaction do
+      error = reference_error(event)
+      raise InvalidBooking, error if error
       event.save!
       apply_group_ticket_designation!(event)
       create_nested_roles!(event, params[:event_roles])
@@ -58,7 +59,7 @@ class Api::V1::EventsController < Api::BaseController
     end
     notify_group_admins_of_submission(event)
     render json: EventBlueprint.render(event), status: :created
-  rescue InvalidChild => e
+  rescue InvalidChild, InvalidBooking => e
     render_error(e.message)
   rescue ActiveRecord::RecordInvalid => e
     render_error(e.record.errors.full_messages.join(", "))
@@ -73,9 +74,9 @@ class Api::V1::EventsController < Api::BaseController
       attrs = event_params.to_h.except("group_id")
       return render_error("use the cancellation endpoint") if %w[cancelling cancelled].include?(attrs["status"]) || (@event.cancellation_started? && attrs.key?("status"))
       gate_pinned!(attrs, @event.group)
-      gate_pending_status!(attrs, @event)
       normalize_times!(attrs, group: @event.group, current_tz: @event.timezone)
       @event.assign_attributes(attrs)
+      apply_publication_review(@event)
       if (err = reference_error(@event))
         return render_error(err)
       end
@@ -132,6 +133,8 @@ class Api::V1::EventsController < Api::BaseController
   def apply_filters(scope)
     if params[:group_id].present?
       scope = scope.where(group_id: Group.resolve!(params[:group_id]).event_group_ids)
+      # Group browsing and schedules omit unlisted events even for managers.
+      scope = scope.where("events.visibility IS DISTINCT FROM ?", "unlisted")
     elsif current_user && params[:owner_id].blank? && params[:attendee_id].blank?
       # No group/user filter: an authenticated caller browses their own groups
       # (the pre-existing "my events" behavior); anonymous callers see all
@@ -268,37 +271,6 @@ class Api::V1::EventsController < Api::BaseController
     (@event.saved_changes.keys & CALENDAR_FIELDS).any?
   end
 
-  # Validates that referenced venue/track belong to the event's group and, for a
-  # venue, that the requested time is actually bookable. Returns an error string
-  # or nil. Shared by create and update.
-  def reference_error(event)
-    if event.track_id
-      track = Track.find_by(id: event.track_id)
-      return "track not found" unless track
-      return "track does not belong to this group" unless track.group_id == event.group_id
-    end
-
-    if event.venue_id
-      venue = Venue.find_by(id: event.venue_id)
-      return "venue not found" unless venue
-      # An archived venue can't take a NEW booking, but an event already sitting
-      # in one must stay editable — otherwise archiving a venue would freeze
-      # every event booked there. venue_id_changed? is true on create and on a
-      # real venue change, false when the caller is editing something else.
-      return "venue not found" if venue.archived? && event.venue_id_changed?
-      group = Group.find_by(id: event.group_id)
-      return "venue does not belong to this group" unless group && group.venue_group_ids.include?(venue.group_id)
-      if event.max_participant && venue.capacity && event.max_participant > venue.capacity
-        return "event capacity exceeds the venue capacity"
-      end
-      ok, message = venue.check_availability(event.start_time, event.end_time, event.timezone,
-        event.persisted? ? event.id : nil)
-      return message unless ok
-    end
-
-    nil
-  end
-
   def event_params
     params.require(:event).permit(:title, :content, :notes, :image_url, :image_note, :pinned,
       :start_time, :end_time, :timezone, :city,
@@ -313,35 +285,6 @@ class Api::V1::EventsController < Api::BaseController
   def gate_pinned!(attrs, group)
     return unless attrs.key?("pinned")
     attrs.delete("pinned") unless group && GroupPolicy.new(current_user, group).manage?
-  end
-
-  # When a group requires review, a non-manager's submission is forced into
-  # "pending" server-side — trusting the client's own `status` here would let
-  # anyone bypass the review by simply not sending it (or sending
-  # "published"). A manager/owner's own event skips review, matching
-  # #notify_group_admins_of_submission's "not news to themselves" logic. Draft
-  # is left alone: saving a draft isn't a submission yet.
-  def gate_approval!(attrs, group)
-    return unless group&.require_event_approval
-    return if attrs[:status] == "draft"
-    return if GroupPolicy.new(current_user, group).manage?
-
-    attrs[:status] = "pending"
-  end
-
-  # #update allows the event's own owner (and co-hosts) to edit — but a
-  # pending event is a submission awaiting a manager's review, and update?
-  # doesn't distinguish "editing my details" from "editing myself into
-  # published". Without this, the owner could bypass the entire approval gate
-  # by simply PATCHing status back to "published" themselves. Silently drop
-  # the attempted status change (matching gate_pinned!'s style) rather than
-  # 403 the whole update over one field.
-  def gate_pending_status!(attrs, event)
-    return unless attrs.key?("status")
-    return unless event.status == "pending"
-    return if GroupPolicy.new(current_user, event.group).manage?
-
-    attrs.delete("status")
   end
 
   # Create co-hosts/speakers passed inline with the event. Guards item_type

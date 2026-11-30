@@ -403,7 +403,7 @@ class Api::V1::ParticipantsControllerTest < ActionDispatch::IntegrationTest
     assert_equal 5, ticket.reload.quantity
   end
 
-  test "withdrawing from a free ticketed event retires the order" do
+  test "an organizer removing a free ticket holder retires the order" do
     owner = create_user
     buyer = create_user
     group = create_group(owner: owner)
@@ -415,7 +415,7 @@ class Api::V1::ParticipantsControllerTest < ActionDispatch::IntegrationTest
     participant = Participant.find(json_response["participant"]["id"])
     assert_equal "succeeded", item.status
 
-    delete "/api/v1/events/#{event.id}/participants/#{participant.id}", headers: auth_headers(buyer)
+    delete "/api/v1/events/#{event.id}/participants/#{participant.id}", headers: auth_headers(owner)
     assert_response :no_content
     assert_equal "cancelled", item.reload.status, "nothing to refund on a free order"
     assert_equal 5, ticket.reload.quantity
@@ -602,15 +602,16 @@ class Api::V1::ParticipantsControllerTest < ActionDispatch::IntegrationTest
   test "the count survives a full withdraw and re-register cycle" do
     owner = create_user
     buyer = create_user
-    group = create_group(owner: owner)
-    event = create_event(group: group, owner: owner)
+    group = create_group(owner: owner, self_service_ticket_refunds: true)
+    event = create_event(group: group, owner: owner, start_time: 4.days.from_now, end_time: 5.days.from_now)
     ticket = create_ticket(event: event, quantity: 5)
 
     post "/api/v1/events/#{event.id}/tickets/#{ticket.id}/rsvp", headers: auth_headers(buyer)
-    participant = Participant.find_by(event: event, user: buyer)
+    item_id = json_response["ticket_item"]["id"]
     assert_equal 1, event.reload.participant_count
 
-    delete "/api/v1/events/#{event.id}/participants/#{participant.id}", headers: auth_headers(buyer)
+    post "/api/v1/tickets/#{item_id}/self_service_cancel", headers: auth_headers(buyer)
+    assert_response :success
     assert_equal 0, event.reload.participant_count
 
     post "/api/v1/events/#{event.id}/tickets/#{ticket.id}/rsvp", headers: auth_headers(buyer)
@@ -783,7 +784,7 @@ class Api::V1::ParticipantsControllerTest < ActionDispatch::IntegrationTest
 
     post path, headers: auth_headers(create_user)
     assert_response :unprocessable_entity
-    assert_equal "exceed venue capacity", json_response["error"]
+    assert_equal "register through an event ticket", json_response["error"]
     assert_empty event.participants
     event.tickets.destroy_all
 

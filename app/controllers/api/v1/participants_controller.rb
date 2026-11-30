@@ -193,8 +193,10 @@ class Api::V1::ParticipantsController < Api::BaseController
       participant.event = @event
       new_status = params.dig(:participant, :status)
       return render_error("invalid registration status") if new_status == "waitlisted"
-      if participant.seated? && new_status != "attending" && participant.ticket_items.any? { |order| refundable_charge?(order) }
-        return render_error("refund required before cancel")
+      if participant.seated? && new_status.present? && new_status != "attending"
+        if (error = ticket_withdrawal_error(participant.ticket_items))
+          return render_error(error)
+        end
       end
       if %w[attending pending].include?(new_status) && participant.status != new_status && @event.tickets.exists?
         return render_error("register through an event ticket; pending registrations require organizer approval")
@@ -275,12 +277,15 @@ class Api::V1::ParticipantsController < Api::BaseController
 
     ActiveRecord::Base.transaction do
       orders = participant.ticket_items.order(:id).lock.to_a
+      @event.lock!
       participant.lock!
       next if participant.cancelled?
 
       previous_status = participant.status
-      if participant.user_id == current_user.id && orders.any? { |order| refundable_charge?(order) }
-        return render_error("refund required before cancel")
+      if participant.user_id == current_user.id
+        if (error = ticket_withdrawal_error(orders, confirmed: participant.seated?))
+          return render_error(error)
+        end
       end
 
       release_orders!(orders)
@@ -395,6 +400,13 @@ class Api::V1::ParticipantsController < Api::BaseController
   # attendee withdrawing is not a refund, and the event owner must still be
   # able to refund it afterwards from the order list — which is why the
   # participant link is left intact too.
+  def ticket_withdrawal_error(orders, confirmed: true)
+    return "refund required before cancel" if orders.any? { |order| refundable_charge?(order) }
+    if confirmed && @event.group&.self_service_ticket_refunds? && orders.any? { |order| order.ticket_type == "event" && order.status == "succeeded" }
+      return "manage confirmed tickets on the event page"
+    end
+  end
+
   def refundable_charge?(order)
     order.amount.to_i.positive? && order.status.in?(%w[succeeded partially_refunded disputed])
   end

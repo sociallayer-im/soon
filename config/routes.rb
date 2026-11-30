@@ -167,6 +167,7 @@ Rails.application.routes.draw do
             delete "comments/:comment_id", action: :remove_comment
           end
         end
+        patch "members/:user_id/group_passes", to: "tickets#update_group_passes"
         resources :memberships, only: %i[index create update destroy] do
           post :lookup_emails, on: :collection
         end
@@ -380,6 +381,7 @@ Rails.application.routes.draw do
       post "tickets/cancel_unpaid_item",      to: "tickets#cancel_unpaid_item"
       post "tickets/set_payment_status",      to: "tickets#set_payment_status"
       post "tickets/checkout_session",        to: "tickets#checkout_session"
+      post "tickets/:ticket_item_id/self_service_cancel", to: "tickets#self_service_cancel"
       post "tickets/:ticket_item_id/refund",  to: "tickets#refund"
       # Signed per-setting webhook receiver (provisioned by StripeGateway).
       post "webhooks/stripe/:stripe_setting_id", to: "stripe_webhooks#create"

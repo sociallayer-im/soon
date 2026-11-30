@@ -13,6 +13,44 @@ class Api::V1::GroupPassRegistrationTest < ActionDispatch::IntegrationTest
     @headers = auth_headers(@buyer)
   end
 
+  test "a group manager can replace a member's pass atomically without altering the old order" do
+    full = create_ticket(event: @sale, title: "Full Pass")
+    day = create_ticket(event: @sale, title: "Day Pass", days_allowed: [Date.new(@year, 12, 1)])
+    post ticket_path(@sale, full), headers: @headers
+    assert_response :success
+    old = TicketItem.find_by!(ticket: full, user: @buyer)
+    @group.add_member(@buyer.id, "member") unless @group.memberships.exists?(user: @buyer)
+    path = "/api/v1/groups/#{@group.id}/members/#{@buyer.id}/group_passes"
+    params = { add_ticket_ids: [day.id], revoke_ticket_item_ids: [old.id], reason: "Pass correction" }
+
+    patch path, params: params, headers: @headers, as: :json
+    assert_response :forbidden
+
+    manager_headers = auth_headers(@owner)
+    patch path, params: params.merge(add_ticket_ids: ["unknown"]), headers: manager_headers, as: :json
+    assert_response :unprocessable_entity
+    assert_nil old.reload.group_pass_revoked_at
+
+    patch path, params: params, headers: manager_headers, as: :json
+    assert_response :ok
+    assert_equal "revoked", json_response.fetch("revocations").first.fetch("status")
+    assert_equal "succeeded", old.reload.status
+    assert old.group_pass_revoked_at
+    assert_equal [day.id], TicketItem.active_group_passes(@buyer.id, @group.id).pluck(:ticket_id)
+    assert @group.memberships.exists?(user: @buyer)
+    assert old.ticketing_activities.exists?(action: "group_pass_revoked", reason: "Pass correction")
+
+    patch path, params: params, headers: manager_headers, as: :json
+    assert_response :ok
+    assert_equal "already_revoked", json_response.fetch("revocations").first.fetch("status")
+    assert_equal "already_held", json_response.fetch("grants").first.fetch("status")
+
+    patch path, params: { add_ticket_ids: [full.id] }, headers: manager_headers, as: :json
+    assert_response :ok
+    assert_not_equal old.id, json_response.fetch("grants").first.fetch("ticket_item_id")
+    assert old.reload.group_pass_revoked_at
+  end
+
   test "two separately claimed day passes grant access to both days and no intervening date" do
     first = create_ticket(event: @sale, title: "Day One", days_allowed: [ Date.new(@year, 12, 1) ])
     last = create_ticket(event: @sale, title: "Day Three", days_allowed: [ Date.new(@year, 12, 3) ])
@@ -77,6 +115,35 @@ class Api::V1::GroupPassRegistrationTest < ActionDispatch::IntegrationTest
     other.update!(visibility: "open_registration")
     post "/api/v1/events/#{other.id}/participants", headers: @headers
     assert_response :created
+  end
+
+  test "open registration allows both registration paths without a pass" do
+    free_event = activity_at("#{@year}-12-01T02:00:00Z")
+    ticketed_event = activity_at("#{@year}-12-02T02:00:00Z")
+    [ free_event, ticketed_event ].each { |event| event.update!(visibility: "open_registration") }
+
+    post "/api/v1/events/#{free_event.id}/participants", headers: @headers
+    assert_response :created
+    post ticket_path(ticketed_event, create_ticket(event: ticketed_event)), headers: @headers
+    assert_response :success
+  end
+
+  test "event tickets respect member and manager scopes while the group pass sale stays open" do
+    event = activity_at("#{@year}-12-01T02:00:00Z")
+    ticket = create_ticket(event: event, quantity: 2)
+
+    %w[member manager].each do |scope|
+      @group.update!(can_join_event: scope)
+      post ticket_path(event, ticket), headers: @headers
+      assert_response :forbidden
+    end
+    assert_equal 2, ticket.reload.quantity
+
+    post ticket_path(@sale, create_ticket(event: @sale)), headers: @headers
+    assert_response :success
+    @group.update!(can_join_event: "member")
+    post ticket_path(event, ticket), headers: @headers
+    assert_response :success
   end
 
   test "an unrestricted full pass covers all dates and incomplete ranges are rejected" do

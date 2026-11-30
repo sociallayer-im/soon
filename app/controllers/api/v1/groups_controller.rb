@@ -98,7 +98,14 @@ class Api::V1::GroupsController < Api::BaseController
     authorize @group
     return render_error("you do not manage the parent group", status: :forbidden) unless parent_ok?(group_params[:parent_id])
 
-    if @group.update(group_params)
+    attrs = group_params
+    if attrs.key?(:self_service_ticket_refunds) &&
+        ActiveModel::Type::Boolean.new.cast(attrs[:self_service_ticket_refunds]) != @group.self_service_ticket_refunds &&
+        !@group.memberships.exists?(user_id: current_user.id, role: %w[manager owner])
+      return render_error("only group managers and owners can change self-service refunds", status: :forbidden)
+    end
+
+    if @group.update(attrs)
       render json: GroupBlueprint.render(@group, view: :detail,
                                          member_group_ids: member_group_ids,
                                          managed_group_ids: managed_group_ids)
@@ -157,7 +164,7 @@ class Api::V1::GroupsController < Api::BaseController
     permitted = params.require(:group).permit(:name, :nickname, :timezone, :location, :city,
       :start_date, :end_date, :bio, :image_url, :logo_url, :parent_id,
       :banner_image_url, :banner_link_url, :banner_text, :featured_image_url,
-      :can_publish_event, :can_join_event, :can_view_event, :require_event_approval,
+      :can_publish_event, :can_join_event, :can_view_event, :require_event_approval, :self_service_ticket_refunds,
       :discussion_enabled, :can_post_topic, :map_enabled,
       :poll_enabled, :can_create_poll,
       :hackathon_enabled, :can_create_hackathon,

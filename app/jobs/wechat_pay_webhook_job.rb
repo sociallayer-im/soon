@@ -79,6 +79,11 @@ class WechatPayWebhookJob < ApplicationJob
         requested_by_user_id: console_refunder_id(item)
       )
     end
+    if refund.self_service? && (resource["refund_status"] != "SUCCESS" ||
+        resource.dig("amount", "refund").to_i != refund.amount)
+      return record.update!(error: "refund status or amount mismatch for refund #{refund.id}")
+    end
+
     refund.update!(provider_ref: resource["refund_id"]) if resource["refund_id"].present?
     return if refund.status == "succeeded"
 
@@ -93,9 +98,16 @@ class WechatPayWebhookJob < ApplicationJob
     refund = item&.refunds&.find_by(id: resource["out_refund_no"])
     return unless refund && refund.status == "pending"
 
-    refund.update!(status: "failed", error: "WeChat reported #{record.event_type} (#{resource['refund_status']})")
-    item.record_activity!("refund_failed", source: "webhook",
-      reason: "WeChat reported #{record.event_type}", refund_id: refund.id, event_id: record.id)
+    item.with_lock do
+      next unless refund.reload.status == "pending"
+      # An abnormal transfer can still be resolved by the merchant. Keep its
+      # balance reserved until WeChat sends a definitive outcome.
+      next if refund.self_service? && record.event_type == "REFUND.ABNORMAL"
+
+      refund.update!(status: "failed", error: "WeChat reported #{record.event_type} (#{resource['refund_status']})")
+      item.record_activity!("refund_failed", source: "webhook",
+        reason: "WeChat reported #{record.event_type}", refund_id: refund.id, event_id: record.id)
+    end
   end
 
   # out_trade_no is our own order id — unlike Stripe's metadata it was never

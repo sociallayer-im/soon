@@ -145,6 +145,44 @@ class Api::V1::RecurringControllerTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_entity
   end
 
+  test "a member's recurring submission requires approval and cannot publish itself" do
+    @group.update!(can_publish_event: "member", require_event_approval: true)
+    member = create_user
+    create_membership(group: @group, user: member)
+    params = {
+      group_id: @group.id, interval: "week", event_count: 2,
+      start_time: base_start.iso8601, end_time: (base_start + 2.hours).iso8601,
+      title: "Review this series", status: "published"
+    }
+
+    post "/api/v1/recurring", params: params, headers: auth_headers(member)
+    assert_response :created
+    series = Recurring.find(json_response.fetch("id"))
+    assert_equal ["pending"], series.events.distinct.pluck(:status)
+
+    patch "/api/v1/recurring/#{series.id}", params: {status: "published", title: "Revised"}, headers: auth_headers(member)
+    assert_response :ok
+    assert_equal ["pending"], series.events.distinct.pluck(:status)
+    assert_equal ["Revised"], series.events.distinct.pluck(:title)
+  end
+
+  test "moving a recurring series forward into slots it vacates succeeds" do
+    venue = create_venue(group: @group, owner: @owner)
+    post "/api/v1/recurring", params: {
+      group_id: @group.id, interval: "week", event_count: 2, venue_id: venue.id,
+      start_time: base_start.iso8601, end_time: (base_start + 2.hours).iso8601, title: "Shiftable"
+    }, headers: auth_headers(@owner)
+    assert_response :created
+    series = Recurring.find(json_response.fetch("id"))
+    before = series.events.order(:start_time).pluck(:start_time)
+
+    patch "/api/v1/recurring/#{series.id}", params: {
+      start_time_diff: 1.week.to_i, end_time_diff: 1.week.to_i
+    }, headers: auth_headers(@owner)
+    assert_response :ok
+    assert_equal before.map { |time| time + 1.week }, series.events.order(:start_time).pluck(:start_time)
+  end
+
   test "create is atomic: a mid-series venue conflict creates nothing" do
     venue = create_venue(group: @group, owner: @owner)
     # Pre-book the venue at the 3rd weekly occurrence's time.
@@ -433,7 +471,7 @@ class Api::V1::RecurringControllerTest < ActionDispatch::IntegrationTest
       params: { selector: "all", venue_id: archived.id },
       headers: auth_headers(@owner)
     assert_response :unprocessable_entity
-    assert_match "venue does not belong", json_response["error"]
+    assert_match "venue not found", json_response["error"]
     assert Event.where(recurring_id: recurring_id).all? { |e| e.venue_id == live.id }
   end
 
@@ -447,7 +485,7 @@ class Api::V1::RecurringControllerTest < ActionDispatch::IntegrationTest
       start_time: base_start.iso8601, end_time: (base_start + 2.hours).iso8601, title: "Series"
     }, headers: auth_headers(@owner)
     assert_response :unprocessable_entity
-    assert_match "venue does not belong", json_response["error"]
+    assert_match "venue not found", json_response["error"]
   end
 
   test "update accepts a time shift that still fits the existing venue's hours" do

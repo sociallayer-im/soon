@@ -44,6 +44,11 @@ Rails.application.configure do
       class: "PollAutoCloseJob",
       description: "Stamp closed_at on polls past their deadline and notify author + voters once"
     },
+    ticket_refund_recovery: {
+      cron: "*/5 * * * *",
+      class: "TicketRefundRecoveryJob",
+      description: "Recover interrupted Stripe and WeChat ticket refunds"
+    },
     stripe_reconciliation: {
       cron: "17 4 * * *", # daily, off-peak
       class: "StripeReconciliationJob",
