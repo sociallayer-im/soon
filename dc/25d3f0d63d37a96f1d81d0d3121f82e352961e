@@ -1,0 +1,125 @@
+app/controllers/api/v1/groups_controller.rb
+  s_50ade2f1512083::t_ce2450e53c1b51 167
+  s_50ade2f1512083::t_da89d2b3117fa8 101-108
+app/blueprints/group_blueprint.rb
+  s_50ade2f1512083::t_ce2450e53c1b51 18
+test/controllers/api/v1/events_controller_test.rb
+  s_50ade2f1512083::t_318f255b245992 243-257
+app/controllers/concerns/event_publication.rb
+  s_a4066d71f584a5::t_7f49b0a45dcd97 13
+  s_a4066d71f584a5::t_c7afd6875c0069 1-12,14-53
+test/controllers/api/v1/participants_controller_test.rb
+  s_50ade2f1512083::t_080f12a6a6d5d2 605-606,610,613-614
+  s_a4066d71f584a5::t_6f5f35fb9c3254 787
+  s_50ade2f1512083::t_19c8a65e616cb9 406,418
+config/routes.rb
+  s_50ade2f1512083::t_ce2450e53c1b51 384
+  s_be451021705a38::t_5e9fce45445208 170
+app/controllers/api/v1/participants_controller.rb
+  s_50ade2f1512083::t_080f12a6a6d5d2 196-199,286-287,403-404,406-409
+  s_50ade2f1512083::t_5749bbac0576c1 285,288
+  s_50ade2f1512083::t_bce7401a73abcc 280,405
+db/migrate/20261130100000_add_self_service_ticket_refunds.rb
+  s_50ade2f1512083::t_ce2450e53c1b51 1-6
+app/models/ticketing/activity.rb
+  s_be451021705a38::t_6a375cfc8ce403 34
+app/jobs/wechat_pay_webhook_job.rb
+  s_50ade2f1512083::t_080f12a6a6d5d2 103-105
+  s_50ade2f1512083::t_9e0928c0f00b3f 82-86,101-102,106-110
+app/controllers/api/v1/events_controller.rb
+  s_50ade2f1512083::t_318f255b245992 136-137
+  s_50ade2f1512083::t_20dc0b68560a4f 6-7,50,53-54,62,79
+app/models/ticket_item.rb
+  s_50ade2f1512083::t_ce2450e53c1b51 111-118,121,123-128,227,245-253,262-265,271-273,281-291
+  s_50ade2f1512083::t_5749bbac0576c1 119,122
+  s_be451021705a38::t_2094b377927d2e 81,120,292,298-299
+app/jobs/stripe_webhook_job.rb
+  s_50ade2f1512083::t_94a485ee1ecfe7 76-84
+  s_50ade2f1512083::t_71415d7ceb181d 57-60,128-135,137,154-161
+test/controllers/api/v1/tickets_stripe_flow_test.rb
+  s_50ade2f1512083::t_94a485ee1ecfe7 84,104,113,115-116,177
+app/blueprints/ticket_item_blueprint.rb
+  s_be451021705a38::t_6a375cfc8ce403 7
+app/controllers/api/v1/tickets_controller.rb
+  s_a4066d71f584a5::t_f8f886bd8da1b4 92-98
+  s_be451021705a38::t_6a375cfc8ce403 579
+  s_50ade2f1512083::t_5749bbac0576c1 388-389,391,393-394,396-409,411-413,416,418-422,424-427,430-440,442-444,446-452,554,571,582,586-587,591,652-677,679-683,699,706-710
+  s_50ade2f1512083::t_d4148323516907 705
+  s_be451021705a38::t_495d810c55f74c 390,410,414-415,429,441,453-458,460-462,546-553,555-570,572-578,580-581,583-585,588-590,592,678,700-704,711,787-789,793,796,798,801
+app/blueprints/event_blueprint.rb
+  s_50ade2f1512083::t_d4148323516907 16-18
+test/controllers/api/v1/group_pass_registration_test.rb
+  s_be451021705a38::t_8c31a55a41ba49 16-53
+  s_a4066d71f584a5::t_f8f886bd8da1b4 120-148
+test/controllers/api/v1/self_service_ticket_cancellation_test.rb
+  s_50ade2f1512083::t_94a485ee1ecfe7 38-118
+  s_50ade2f1512083::t_d3586e19247db8 1-37,119-212
+app/controllers/api/v1/recurring_controller.rb
+  s_a4066d71f584a5::t_6d63f8db81e463 2-3,54,58,64,66,69-72,79-80,102-103,105-107,111-136,141
+app/jobs/stripe_reconciliation_job.rb
+  s_50ade2f1512083::t_7a27740441084d 53-56
+app/jobs/ticket_refund_recovery_job.rb
+  s_50ade2f1512083::t_cc2a297772b73f 1-12
+app/mailers/event_mailer.rb
+  s_50ade2f1512083::t_eb963b068e2ab5 70-82
+app/models/refund.rb
+  s_50ade2f1512083::t_82477e84faaef9 2-3,12-41
+app/services/stripe_gateway.rb
+  s_50ade2f1512083::t_f687bb830b2024 11-12,142,144,148-151
+app/services/ticketing/refund_dispatch.rb
+  s_50ade2f1512083::t_9d396b1b900970 1-111
+app/services/wechat_pay_gateway.rb
+  s_50ade2f1512083::t_f2ebf100572300 162-170
+app/views/event_mailer/self_service_cancellation.html.erb
+  s_50ade2f1512083::t_88290ab8c6c5f8 1-7
+app/views/event_mailer/self_service_cancellation.text.erb
+  s_50ade2f1512083::t_8666c1bcc33e0c 1-7
+config/initializers/good_job.rb
+  s_50ade2f1512083::t_bd875cb89c2175 47-51
+db/migrate/20261130110000_add_recoverable_refund_dispatch.rb
+  s_50ade2f1512083::t_6eabe591d749d2 1-8
+db/migrate/20261130120000_add_group_pass_revoked_at_to_ticket_items.rb
+  s_be451021705a38::t_156ea853c8d473 1-5
+db/schema.rb
+  s_be451021705a38::t_d553cd586be2f4 13,771,1228-1229,1237,1241,1447-1448
+lib/tsid.rb
+  s_50ade2f1512083::t_ec910d05fefbfd 19,25,33,68-69
+test/controllers/api/v1/recurring_controller_test.rb
+  s_a4066d71f584a5::t_361b4a774de6b7 148-185,474,488
+test/controllers/api/v1/ticket_cancellation_concurrency_test.rb
+  s_50ade2f1512083::t_3a084c5ff09c4c 1-60
+test/jobs/ticket_refund_recovery_job_test.rb
+  s_50ade2f1512083::t_3d1e272936a730 1-83
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "dc25d3f0d63d37a96f1d81d0d3121f82e352961e",
+  "prompts": {},
+  "sessions": {
+    "s_50ade2f1512083": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22ae7-3059-7a32-8e25-8268cc21f6e2",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "jiangplus <jiang.plus.times@gmail.com>"
+    },
+    "s_a4066d71f584a5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20931-091c-72e3-a378-56e730c09435",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "jiangplus <jiang.plus.times@gmail.com>"
+    },
+    "s_be451021705a38": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a22b42-2f8a-7e63-8684-5fd500501701",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "jiangplus <jiang.plus.times@gmail.com>"
+    }
+  }
+}
