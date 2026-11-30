@@ -1,0 +1,264 @@
+app/models/venue.rb
+  s_a4066d71f584a5::t_4ebc6896ce7839 27-32
+db/migrate/20261124090000_create_community_projects.rb
+  s_a4066d71f584a5::t_0842caec6aa78a 1-38
+config/routes.rb
+  s_a4066d71f584a5::t_0842caec6aa78a 156-166
+  s_a4066d71f584a5::t_8570d9c3e5507d 167-169
+  s_ae1b3622fa26f6::t_5522411f0ec80d 389
+db/migrate/20261126090000_add_multiple_tracks_and_links_to_hackathon_projects.rb
+  s_fbcd485720aaa1::t_b85c6bc2b836de 1-25
+app/models/ticket.rb
+  s_a4066d71f584a5::t_b17e3745e14f41 14-18,39,48,67-71
+  s_a4066d71f584a5::t_4ccb1926152e63 72-73
+app/blueprints/group_blueprint.rb
+  s_a4066d71f584a5::t_c62344ddf8bf1c 31
+test/controllers/api/v1/events_controller_test.rb
+  s_a4066d71f584a5::t_7d26b5682bada9 891
+  s_a4066d71f584a5::t_4ebc6896ce7839 874,877,883,1001-1020
+  s_a4066d71f584a5::t_2141a9a738e55d 873,875-876,878-882,884-890,892-899
+Dockerfile
+  s_a4066d71f584a5::t_78bdfa5dde9746 19
+test/jobs/ticketing_sweeper_job_test.rb
+  s_a4066d71f584a5::t_c5754369377a2c 23-74
+  s_a4066d71f584a5::t_3809a3eb3046ae 135-153
+app/controllers/api/v1/recurring_controller.rb
+  s_a4066d71f584a5::t_3809a3eb3046ae 133,137
+  s_a4066d71f584a5::t_a540a9dccffdfc 2-3,87,135-136,138-139,149-150
+  s_a4066d71f584a5::t_643df37bc82b7f 162-167
+  s_a4066d71f584a5::t_07153a22ff98d4 84-86
+  s_a4066d71f584a5::t_dbd974784ce1a0 88
+app/blueprints/participant_blueprint.rb
+  s_a4066d71f584a5::t_8031e3a6671f12 9-12
+app/controllers/api/v1/users_controller.rb
+  s_a4066d71f584a5::t_3a2e67a297c116 32-33
+app/blueprints/user_blueprint.rb
+  s_a4066d71f584a5::t_8031e3a6671f12 40-43
+app/models/event.rb
+  s_a4066d71f584a5::t_da0dba2c0271bc 60-61
+  s_a4066d71f584a5::t_643df37bc82b7f 18,44,149-159,164-166,168-179,181-182
+  s_a4066d71f584a5::t_a540a9dccffdfc 160-162
+  s_a4066d71f584a5::t_c6da242185e233 163,167
+  s_a4066d71f584a5::t_d080333c36a943 38-43,45-59,69-75
+  s_a4066d71f584a5::t_d5239b8ae02728 62-68
+  s_a4066d71f584a5::t_d607a5214219cb 35-37
+  s_a4066d71f584a5::t_351f336804d5c4 180
+  s_a4066d71f584a5::t_391f506e78aafe 183
+app/jobs/stripe_webhook_job.rb
+  s_a4066d71f584a5::t_d156bb1b2c931a 36
+test/controllers/api/v1/community_projects_controller_test.rb
+  s_a4066d71f584a5::t_c62344ddf8bf1c 1-55
+test/mailers/group_mailer_test.rb
+  s_a4066d71f584a5::t_0f60b232d63f09 19-23,25-28
+  s_a4066d71f584a5::t_00c6970c1ab093 17-18
+  s_a4066d71f584a5::t_3463bbafc291dd 29-30
+  s_a4066d71f584a5::t_7a5141de5d32ca 24
+test/controllers/api/v1/users_controller_test.rb
+  s_a4066d71f584a5::t_3a2e67a297c116 267,270-272
+app/models/group_invite.rb
+  s_a4066d71f584a5::t_8d85c8fd1b7a77 19-30,52
+  s_a4066d71f584a5::t_15df3b81ad9aa3 55-62,65
+  s_a4066d71f584a5::t_eeb305776bf1d4 49-51
+  s_a4066d71f584a5::t_421a48b1fcc079 53-54
+app/mailers/group_mailer.rb
+  s_a4066d71f584a5::t_8d85c8fd1b7a77 7
+app/controllers/api/v1/memberships_controller.rb
+  s_a4066d71f584a5::t_c6da242185e233 101-106
+  s_a4066d71f584a5::t_8570d9c3e5507d 14-34
+test/controllers/api/v1/hackathons_controller_test.rb
+  s_fbcd485720aaa1::t_3a19992cafddc2 272-322
+app/views/layouts/mailer.html.erb
+  s_a4066d71f584a5::t_0f60b232d63f09 16
+  s_a4066d71f584a5::t_3463bbafc291dd 17-20
+app/controllers/api/v1/events_controller.rb
+  s_a4066d71f584a5::t_3809a3eb3046ae 74
+  s_a4066d71f584a5::t_4ebc6896ce7839 436-437,440
+  s_a4066d71f584a5::t_643df37bc82b7f 99-100
+  s_a4066d71f584a5::t_a540a9dccffdfc 72-73,75-91
+  s_a4066d71f584a5::t_b17e3745e14f41 210-215
+app/services/stripe_gateway.rb
+  s_a4066d71f584a5::t_d156bb1b2c931a 116-121
+app/policies/group_invite_policy.rb
+  s_a4066d71f584a5::t_8d85c8fd1b7a77 22
+app/controllers/api/v1/groups_controller.rb
+  s_a4066d71f584a5::t_c6da242185e233 112-121
+  s_a4066d71f584a5::t_0842caec6aa78a 164
+app/controllers/api/v1/participants_controller.rb
+  s_a4066d71f584a5::t_98b0ad3bd40e53 47,413,421,424-425
+  s_a4066d71f584a5::t_8031e3a6671f12 23-25,39
+  s_a4066d71f584a5::t_35fb3c800c13bc 96-98
+  s_a4066d71f584a5::t_da0dba2c0271bc 194,199,297-299
+  s_a4066d71f584a5::t_c6da242185e233 241-245,260-268,275,332,334-335,382-391,394,398
+  s_a4066d71f584a5::t_d080333c36a943 29,32-33,64,68-78,82-95,100-102,104-125,127-130,160-162,169,171-173,175-192,195-198,200-206,211-213,230-234,236-240,246-251,294-296,301-318,328-329,331,333,336-339
+  s_a4066d71f584a5::t_12461d2d9ab2f4 65-66
+  s_a4066d71f584a5::t_a45f6e48f2304e 126
+  s_a4066d71f584a5::t_5d6cbb9c754f34 193
+  s_a4066d71f584a5::t_fed2346f1cbc2b 207-210
+  s_a4066d71f584a5::t_2b4edf3649693c 235
+  s_a4066d71f584a5::t_93f0862004c4da 259
+  s_a4066d71f584a5::t_a28a0e81bacecf 330
+  s_a4066d71f584a5::t_5129d6546fec9a 380-381
+app/models/community_project.rb
+  s_a4066d71f584a5::t_0842caec6aa78a 1-37
+app/controllers/api/v1/group_invites_controller.rb
+  s_a4066d71f584a5::t_c6da242185e233 67,74,170-179
+  s_a4066d71f584a5::t_15df3b81ad9aa3 19
+  s_a4066d71f584a5::t_8d85c8fd1b7a77 28,55-60,84-88,90-91,93-94,110,162,198-205,212-214,233,241-252
+  s_a4066d71f584a5::t_2e192f8207bb07 206-208,210-211
+  s_a4066d71f584a5::t_2ab56678b084f5 20
+  s_a4066d71f584a5::t_4651a5345ae9cf 25-27
+  s_a4066d71f584a5::t_908eb914c49cfe 82-83
+  s_a4066d71f584a5::t_b3fa514d27fdda 92
+  s_a4066d71f584a5::t_cbdcf527e9b504 107-109
+  s_a4066d71f584a5::t_c650967c4221f3 160-161
+  s_a4066d71f584a5::t_70c3617e202bda 180
+  s_a4066d71f584a5::t_750a3dcc0b5d8e 209
+test/controllers/api/v1/wechat_web_test.rb
+  s_63d1a8c6268725::t_2af6dea1266ede 1-39,52-80
+  s_63d1a8c6268725::t_1a0aaab07f29e1 40-51
+app/controllers/api/v1/community_projects_controller.rb
+  s_a4066d71f584a5::t_c62344ddf8bf1c 4,17,102-105,121
+  s_a4066d71f584a5::t_0842caec6aa78a 1-3,5-16,18-101,106-120,122-161
+app/models/community_project_member.rb
+  s_a4066d71f584a5::t_0842caec6aa78a 1-5
+app/controllers/api/v1/tickets_controller.rb
+  s_a4066d71f584a5::t_1168cb5dd8d345 74
+  s_a4066d71f584a5::t_d080333c36a943 21-28
+  s_a4066d71f584a5::t_643df37bc82b7f 94,297,308-311,320,360,378
+  s_a4066d71f584a5::t_c6da242185e233 83-85
+  s_a4066d71f584a5::t_15df3b81ad9aa3 157-159
+  s_a4066d71f584a5::t_b17e3745e14f41 90-93
+  s_a4066d71f584a5::t_edb282d6a5282f 86-87,234,470,473-474,478-481,494,499,502,504-511,521,531-535,691-706
+  s_a4066d71f584a5::t_4b9d6b4cafb212 483-492,495-498,500-501,503,512-520,525
+  s_a4066d71f584a5::t_c90ad379f7689b 493
+  s_a4066d71f584a5::t_26e3fdda63fde6 82
+  s_a4066d71f584a5::t_0b558de8c19f9c 88-89
+  s_a4066d71f584a5::t_71c3ae4f6fcfac 233
+  s_a4066d71f584a5::t_92bd42ac749a0e 467-469
+  s_a4066d71f584a5::t_56a917198e2510 471-472
+  s_a4066d71f584a5::t_df974bf317685a 526-530
+  s_a4066d71f584a5::t_0e510b72c9b6cb 707
+test/controllers/api/v1/memberships_controller_test.rb
+  s_a4066d71f584a5::t_6ec1c5a718dd59 4-30
+app/policies/event_policy.rb
+  s_a4066d71f584a5::t_b17e3745e14f41 25,34-50
+  s_a4066d71f584a5::t_643df37bc82b7f 21-22
+  s_a4066d71f584a5::t_ccd42622340755 51
+app/models/participant.rb
+  s_a4066d71f584a5::t_d080333c36a943 13,20-24,37,47,49-50,52,81
+  s_a4066d71f584a5::t_f8a19f403d78c1 48
+  s_a4066d71f584a5::t_4a700d84483658 82
+app/blueprints/hackathon_project_blueprint.rb
+  s_fbcd485720aaa1::t_b85c6bc2b836de 7,18-19
+app/controllers/api/v1/hackathon_projects_controller.rb
+  s_fbcd485720aaa1::t_b85c6bc2b836de 18,212-219
+  s_fbcd485720aaa1::t_3a19992cafddc2 46,57-59
+app/models/hackathon.rb
+  s_fbcd485720aaa1::t_b85c6bc2b836de 88
+test/controllers/api/v1/oauth_controller_test.rb
+  s_a4066d71f584a5::t_569bbeaf741c37 95-112
+app/jobs/ticketing_sweeper_job.rb
+  s_a4066d71f584a5::t_a540a9dccffdfc 9-15
+  s_a4066d71f584a5::t_d156bb1b2c931a 16-23,32-36,38,40-44,65,106-107
+  s_a4066d71f584a5::t_f55d277716b2bc 37
+  s_a4066d71f584a5::t_4c7d3591d1c47f 39
+app/mailers/application_mailer.rb
+  s_a4066d71f584a5::t_0f60b232d63f09 13-14,22-32
+app/models/hackathon_project.rb
+  s_fbcd485720aaa1::t_b85c6bc2b836de 16-18,30-31,53-54,100-105,107-115,117-120,122-127
+  s_fbcd485720aaa1::t_3a19992cafddc2 121
+  s_fbcd485720aaa1::t_6cd0c6a7fd1a16 106
+test/controllers/api/v1/group_invites_controller_test.rb
+  s_a4066d71f584a5::t_00c6970c1ab093 32,41,59-77,132-141,146-170
+app/models/community_project_comment.rb
+  s_a4066d71f584a5::t_0842caec6aa78a 1-5
+app/models/group.rb
+  s_a4066d71f584a5::t_c6da242185e233 125
+  s_a4066d71f584a5::t_c62344ddf8bf1c 18-20
+app/blueprints/event_blueprint.rb
+  s_a4066d71f584a5::t_b17e3745e14f41 47,50,78-83
+  s_a4066d71f584a5::t_c4d77b267b988e 45-46
+  s_a4066d71f584a5::t_e16a67db89d0fc 48-49
+  s_a4066d71f584a5::t_20dcef63b2630c 51
+test/jobs/stripe_webhook_job_test.rb
+  s_a4066d71f584a5::t_3809a3eb3046ae 64
+app/models/ticket_item.rb
+  s_a4066d71f584a5::t_da0dba2c0271bc 91-93,104-105
+  s_a4066d71f584a5::t_d156bb1b2c931a 114-115,122,141-167,184-187,206-208,273
+  s_a4066d71f584a5::t_b17e3745e14f41 79-83,89,96-97
+  s_a4066d71f584a5::t_abf301f8915228 90
+  s_a4066d71f584a5::t_1e036225053b26 111-113
+  s_a4066d71f584a5::t_4437179cd3b3c8 116-121
+  s_a4066d71f584a5::t_c7c550e3e0e6d5 123-125
+  s_a4066d71f584a5::t_fed389e2237c85 274
+test/controllers/api/v1/participants_controller_test.rb
+  s_a4066d71f584a5::t_ef271afeb23b12 4-25,731,742,781,793,796,800,819,822
+  s_a4066d71f584a5::t_7d26b5682bada9 397-400
+  s_a4066d71f584a5::t_15df3b81ad9aa3 362
+  s_a4066d71f584a5::t_aeb9642001e766 368,382-383,387-388,390-396,403,443,752,760,765,771,785,807,831
+  s_a4066d71f584a5::t_f55749258b2236 437-442,727,730,732,734-741,743-751,753-757,759,761-764,766-770,772-773,776,780,782-784,786-792,794-795,797-799,801-806,808-818,821,823-824,826-830,832-834
+app/controllers/api/v1/hackathons_controller.rb
+  s_fbcd485720aaa1::t_3a19992cafddc2 51,63-65
+  s_fbcd485720aaa1::t_b85c6bc2b836de 149,151
+app/services/wechat_pay_gateway.rb
+  s_a4066d71f584a5::t_d156bb1b2c931a 116
+test/controllers/api/v1/group_pass_registration_test.rb
+  s_a4066d71f584a5::t_1b4cb75bff4be6 176
+  s_a4066d71f584a5::t_d5239b8ae02728 1-6,8-16,19-26,30-49,59-61,64-72,74-81,92-93,172-175,177-182
+  s_a4066d71f584a5::t_c90ad379f7689b 95-171
+  s_a4066d71f584a5::t_5cc676c521c179 7,17-18,27-29,62-63,73,83-90
+  s_a4066d71f584a5::t_b7576c76b03b4c 50-58
+  s_a4066d71f584a5::t_f032c231536895 82
+  s_a4066d71f584a5::t_24200eb3faefe4 91
+  s_a4066d71f584a5::t_b6f3d1b9033468 94
+db/migrate/20261125090000_add_waitlisted_at_to_participants.rb
+  s_a4066d71f584a5::t_d080333c36a943 1-10
+app/jobs/wechat_pay_webhook_job.rb
+  s_a4066d71f584a5::t_d156bb1b2c931a 41
+test/controllers/api/v1/mini706_test.rb
+  s_a4066d71f584a5::t_b1be167543c567 171
+db/schema.rb
+  s_a4066d71f584a5::t_838d70225bd1ff 13,236-276,730-731,806,815,825,828,833,1056,1060,1062,1440,1603,1614,1747-1752
+test/mailers/event_mailer_test.rb
+  s_a4066d71f584a5::t_3c5a631dee0abe 33,39,65
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1c06284124778bff6182ec78daaa606b87452edc",
+  "prompts": {},
+  "sessions": {
+    "s_63d1a8c6268725": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1bf3c-235f-73d1-8f6f-3a5e7b1edd5c",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "jiangplus <jiang.plus.times@gmail.com>"
+    },
+    "s_a4066d71f584a5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20931-091c-72e3-a378-56e730c09435",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "jiangplus <jiang.plus.times@gmail.com>"
+    },
+    "s_ae1b3622fa26f6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1913c-2175-7e80-bd56-a7d97d829826",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "jiangplus <jiang.plus.times@gmail.com>"
+    },
+    "s_fbcd485720aaa1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a217a4-f1d9-72c0-9b39-e9bbfc466527",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "jiangplus <jiang.plus.times@gmail.com>"
+    }
+  }
+}
