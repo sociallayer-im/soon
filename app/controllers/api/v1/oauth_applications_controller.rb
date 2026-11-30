@@ -1,7 +1,7 @@
 # The developer portal's backend. Any signed-in user may register an app and
 # activate it without review (design/OAUTH_PROVIDER_PLAN.md §8), so the guards
 # that would normally live in a review step live in the model instead:
-# reserved-name rejection, a per-owner cap, and https-only redirect URIs.
+# reserved-name rejection, a per-owner cap, and http/https redirect URIs.
 class Api::V1::OauthApplicationsController < Api::BaseController
   before_action :set_application, only: %i[show update destroy rotate_secret]
 
@@ -34,7 +34,13 @@ class Api::V1::OauthApplicationsController < Api::BaseController
     # status is in the permit list on purpose: self-activation is the decision
     # in §8. "disabled" set by the owner is just a pause; only an admin's
     # disable! also burns live tokens.
-    @application.update!(application_params)
+    @application.with_lock do
+      @application.assign_attributes(application_params)
+      if @application.redirect_uris_changed? || @application.allowed_scopes_changed?
+        @application.trusted = false
+      end
+      @application.save!
+    end
     render json: OauthApplicationBlueprint.render_as_hash(@application)
   rescue ActiveRecord::RecordInvalid => e
     render json: { error: e.record.errors.full_messages.join(", ") }, status: :unprocessable_entity

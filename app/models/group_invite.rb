@@ -16,7 +16,18 @@ class GroupInvite < ApplicationRecord
   # NULL expires_at means "never expires" (see #expired?), so it must pass here too —
   # ticket grants (see #grant_ticket!) are created with no expiry since the ticket was
   # already paid for and shouldn't lapse just because signup is delayed.
-  scope :pending_for_email, ->(email) { where(status: "sending", receiver_address_type: "email", receiver_address: email).where("expires_at IS NULL OR expires_at > ?", Time.current) }
+  scope :pending_for_email, ->(email) {
+    next none if email.blank?
+
+    where(status: "sending", receiver_address_type: "email")
+      .where("LOWER(BTRIM(receiver_address)) = ?", email.to_s.strip.downcase)
+      .where("expires_at IS NULL OR expires_at > ?", Time.current)
+  }
+
+  def email_recipient?(email)
+    receiver_address_type == "email" && email.present? &&
+      receiver_address.to_s.strip.casecmp?(email.strip)
+  end
   scope :pending_for_phone, ->(phone) { where(status: "sending", receiver_address_type: "phone", receiver_address: phone).where("expires_at IS NULL OR expires_at > ?", Time.current) }
 
   def expired?
@@ -34,9 +45,24 @@ class GroupInvite < ApplicationRecord
   # role unconditionally. Keep whichever role ranks higher.
   ROLE_RANK = { "member" => 0, "manager" => 1, "owner" => 2 }.freeze
 
+  scope :membership_only, -> { where(ticket_id: nil, badge_id: nil, badge_class_id: nil) }
+
+  def membership_only?
+    ticket_id.nil? && badge_id.nil? && badge_class_id.nil?
+  end
+
+  def self.clear_redundant_membership_invites!(group, user)
+    membership = group.memberships.active.where(active: [true, nil]).find_by(user_id: user.id)
+    return unless membership
+
+    roles = ROLE_RANK.keys.select { |role| ROLE_RANK.fetch(role) <= ROLE_RANK.fetch(membership.role) }
+    group.group_invites.pending_for_email(user.email).membership_only.where(role: roles)
+         .update_all(status: "revoked", updated_at: Time.current)
+  end
+
   def accept!(user)
     transaction do
-      existing = group.memberships.find_by(user_id: user.id)
+      existing = group.memberships.active.where(active: [true, nil]).find_by(user_id: user.id)
       unless existing && ROLE_RANK.fetch(existing.role, 0) >= ROLE_RANK.fetch(role, 0)
         group.add_member(user.id, role)
       end

@@ -136,8 +136,16 @@ class Api::V1::AuthController < Api::BaseController
   # POST /api/v1/auth/verify_phone_code — signs in, creating the account on
   # first use. A phone-first account has no email and no name, so the frontend
   # routes it to /register exactly as it does a WeChat one.
+  # context=bind_phone is the miniprogram bind step: the code was minted for
+  # the signed-in account, so it must not be redeemed as a phone login.
   def verify_phone_code
     return render_not_found unless phone_login_enabled?
+    if params[:context] == BIND_PHONE_CONTEXT
+      authenticate!
+      return if performed?
+
+      return bind_phone
+    end
 
     phone = normalized_phone
     return render_error("invalid phone number") if phone.blank?
@@ -209,7 +217,7 @@ class Api::V1::AuthController < Api::BaseController
   # arbitrary email.
   def trusted_signin
     return render json: { error: "Unauthorized" }, status: :unauthorized unless next_token_ok?
-    return render_error("wechat_openid is required") unless params[:wechat_openid].present? || params[:wechat_unionid].present?
+    return render_error("wechat_openid is required") unless params[:wechat_openid].present? || params[:wechat_web_openid].present? || params[:wechat_unionid].present?
 
     render_token wechat_user
   end
@@ -301,7 +309,62 @@ class Api::V1::AuthController < Api::BaseController
     render json: UserBlueprint.render(current_user, view: :self)
   end
 
+  # POST /api/v1/auth/wechat_miniprogram  {js_code}
+  #
+  # Redeems the miniprogram code with this deployment's mini app secret.
+  # The official-account openid column is never written.
+  def wechat_miniprogram
+    js_code = params[:js_code].to_s.strip
+    return render_error("js_code is required") if js_code.blank?
+
+    session = WechatMiniSession.exchange(js_code)
+    user = find_or_create_mini_user(session["openid"], session["unionid"])
+    render_token(user)
+  rescue WechatMiniSession::Error => e
+    if e.message == "not configured"
+      render_error("miniprogram login is not configured", status: :service_unavailable)
+    else
+      render_error("wechat login failed")
+    end
+  end
+
   private
+
+  def find_or_create_mini_user(openid, unionid)
+    user = User.find_by(wechat_unionid: unionid) if unionid.present?
+    user ||= User.find_by(wechat_mini_openid: openid)
+    if user
+      fill_mini_identity!(user, openid, unionid)
+      return user
+    end
+
+    begin
+      User.create!(wechat_mini_openid: openid, wechat_unionid: unionid.presence)
+    rescue ActiveRecord::RecordNotUnique
+      User.find_by!(wechat_mini_openid: openid)
+    end
+  end
+
+  # Fills a blank mini openid or unionid. Never copies the mini openid into
+  # users.wechat_openid, and never takes an identity another account holds.
+  def fill_mini_identity!(user, openid, unionid)
+    updates = {}
+    if user.wechat_mini_openid.blank? && openid.present? && mini_openid_free?(openid, user)
+      updates[:wechat_mini_openid] = openid
+    end
+    if unionid.present? && user.wechat_unionid.blank? && unionid_free?(unionid, user)
+      updates[:wechat_unionid] = unionid
+    end
+    user.update!(updates) if updates.any?
+  end
+
+  def mini_openid_free?(openid, user)
+    !User.where(wechat_mini_openid: openid).where.not(id: user.id).exists?
+  end
+
+  def unionid_free?(unionid, user)
+    !User.where(wechat_unionid: unionid).where.not(id: user.id).exists?
+  end
 
   def next_token_ok?
     secret = ENV["NEXT_TOKEN"]
@@ -318,14 +381,15 @@ class Api::V1::AuthController < Api::BaseController
   # doesn't return unionid — is claimed and back-filled on the first sign-in
   # that does carry one, so the same person never ends up with two rows.
   def wechat_user
-    openid = params[:wechat_openid].presence&.to_s
+    openid_field = params[:wechat_web_openid].present? ? :wechat_web_openid : :wechat_openid
+    openid = params[openid_field].presence&.to_s
     unionid = params[:wechat_unionid].presence&.to_s
 
     user = User.find_by(wechat_unionid: unionid) if unionid
-    user ||= User.find_by(wechat_openid: openid) if openid
+    user ||= User.find_by(openid_field => openid) if openid
     unless user
       return User.create!(
-        wechat_openid: openid, wechat_unionid: unionid,
+        openid_field => openid, :wechat_unionid => unionid,
         nickname: params[:wechat_nickname].presence, image_url: params[:wechat_avatar_url].presence
       )
     end
@@ -337,7 +401,7 @@ class Api::V1::AuthController < Api::BaseController
     # happen; the safe response is to sign in the matched account and leave
     # both identifiers where they are rather than fail the login.
     updates = {}
-    updates[:wechat_openid] = openid if claimable?(:wechat_openid, openid, user)
+    updates[openid_field] = openid if claimable?(openid_field, openid, user)
     updates[:wechat_unionid] = unionid if claimable?(:wechat_unionid, unionid, user)
     updates.merge!(wechat_profile_updates(user))
     user.update(updates) if updates.any?
@@ -383,9 +447,9 @@ class Api::V1::AuthController < Api::BaseController
   # a different person's next WeChat login at this account, and refusing to
   # move ours would leave the duplicate we're here to prevent.
   def mergeable?(from, into)
-    (from.wechat_openid.present? || from.wechat_unionid.present?) &&
+    (from.wechat_openid.present? || from.wechat_unionid.present? || from.wechat_web_openid.present?) &&
       from.name.blank? &&
-      into.wechat_openid.blank? && into.wechat_unionid.blank?
+      into.wechat_openid.blank? && into.wechat_unionid.blank? && into.wechat_web_openid.blank?
   end
 
   # Moves the WeChat identity onto the account that owns the email, then drops
@@ -398,6 +462,7 @@ class Api::V1::AuthController < Api::BaseController
     # would silently discard a number the user has just proved they own.
     carry = {
       wechat_openid: from.wechat_openid,
+      wechat_web_openid: from.wechat_web_openid,
       wechat_unionid: from.wechat_unionid,
       phone: (from.phone if into.phone.blank?),
       nickname: (from.nickname if into.nickname.blank?),

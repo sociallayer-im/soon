@@ -6,7 +6,7 @@ class Api::V1::ParticipantsController < Api::BaseController
   # who could see it before.
   skip_before_action :authenticate!, only: %i[index]
   before_action :authenticate_optional!, only: %i[index]
-  before_action :set_event
+  before_action :set_event, except: %i[mine registration]
 
   # GET /api/v1/events/:event_id/participants
   #
@@ -19,60 +19,116 @@ class Api::V1::ParticipantsController < Api::BaseController
     # the attendees of a draft or private one. Matching EventPolicy#show? ties
     # the list to the same visibility rule as the event that owns it.
     authorize @event, :show?
-    render_collection @event.participants.active.includes(:user), blueprint: ParticipantBlueprint
+    roster_manager = roster_manager?
+    include_email = params[:include_email] == "true"
+    return render_error("Forbidden", status: :forbidden) if include_email && !roster_manager
+
+    status = params[:status].presence
+    scope = if status
+      return render_error("Forbidden", status: :forbidden) unless roster_manager
+      unless %w[pending declined maybe waitlisted].include?(status)
+        return render_error("unknown participant status")
+      end
+      matches = @event.participants.where(status: status)
+      status == "waitlisted" ? matches.order(:waitlisted_at, :id) : matches
+    else
+      @event.participants.confirmed_public
+    end
+    opts = {}
+    opts[:view] = :with_message if roster_manager
+    opts[:view] = :roster_export if include_email
+    render_collection scope.includes(:user), blueprint: ParticipantBlueprint, **opts
+  end
+
+  # GET /api/v1/registrations — the signed-in user's registrations.
+  def mine
+    scope = current_user.participants.where.not(status: "cancelled")
+                         .includes(event: [ :group, :place, :venue, :owner, :track, { tickets: :payment_methods } ])
+                         .order(Arel.sql("registered_at DESC NULLS LAST"), id: :desc)
+    limit = params.fetch(:limit, PAGY_DEFAULT_LIMIT).to_i
+    limit = PAGY_DEFAULT_LIMIT if limit <= 0
+    pagy = Pagy::Offset.new(count: scope.count, page: params.fetch(:page, 1).to_i, limit: [ limit, PAGY_MAX_LIMIT ].min)
+    data = pagy.records(scope).map { |participant| registration_payload(participant) }
+    render json: { data: data, meta: pagy_metadata(pagy) }
+  end
+
+  # GET /api/v1/registrations/:id
+  def registration
+    participant = current_user.participants.includes(event: [ :group, :place, :venue, :owner, :track, { tickets: :payment_methods } ]).find(params[:id])
+    render json: registration_payload(participant, detail: true)
   end
 
   # POST /api/v1/events/:event_id/participants
   def create
     authorize @event, :join?
+    @event.with_lock do
+      return render_error("register through an event ticket") if @event.tickets.exists?
 
-    if @event.form_id
-      required_field_ids = FormField.where(form_id: @event.form_id, required: true, for_admin: false).pluck(:id)
-      if required_field_ids.any?
-        answers = Array(params[:form_answers])
-        missing = required_field_ids.reject do |fid|
-          answer = answers.find { |a| a[:field_id].to_s == fid.to_s }
-          answer && answer[:value].present?
+
+      return render_error("registration is closed") if @event.registration_closed?
+
+      if @event.form_id
+        required_field_ids = FormField.where(form_id: @event.form_id, required: true, for_admin: false).pluck(:id)
+        if required_field_ids.any?
+          answers = Array(params[:form_answers])
+          missing = required_field_ids.reject do |fid|
+            answer = answers.find { |a| a[:field_id].to_s == fid.to_s }
+            answer && answer[:value].present?
+          end
+          return render_error("missing required form fields") if missing.any?
         end
-        return render_error("missing required form fields") if missing.any?
       end
-    end
 
-    is_manager = current_user.memberships.exists?(group: @event.group, role: %w[manager owner])
-    status = params.dig(:participant, :status) || "attending"
-    status = "pending" if (@event.require_approval || @event.form_id.present?) && !is_manager
+      is_manager = current_user.memberships.exists?(group: @event.group, role: %w[manager owner])
+      status = params.dig(:participant, :status) || "attending"
+      return render_error("invalid registration status") unless %w[attending pending maybe].include?(status)
 
-    existing = @event.participants.find_by(user_id: current_user.id)
-    # Re-joining after withdrawing REUSES the soft-deleted row — (user_id,
-    # event_id) is unique, so a second insert would fail. A rejected applicant
-    # may re-apply for the same reason a withdrawn one may re-join: neither
-    # holds a seat, and "declined" is not meant to be a permanent ban — the
-    # transition table has allowed declined → pending/attending all along, it
-    # was only this guard that made it unreachable. Anything else that already
-    # exists is still a duplicate join and rejected as before.
-    if existing && !existing.cancelled? && existing.status != "declined"
-      return render_error("User can only participate once per event")
-    end
+      status = "pending" if (@event.require_approval || @event.form_id.present?) && !is_manager
 
-    # registered_at is re-stamped on reuse: they signed up again, and the old
-    # value would misreport when. It is set on this path at all because the
-    # ticket flow always stamped it and the free/direct join never did,
-    # leaving the signup time blank for exactly the events that have no
-    # tickets.
-    participant = existing || @event.participants.new(user: current_user)
+      existing = @event.participants.find_by(user_id: current_user.id)
+      # Re-joining after withdrawing REUSES the soft-deleted row — (user_id,
+      # event_id) is unique, so a second insert would fail. A rejected applicant
+      # may re-apply for the same reason a withdrawn one may re-join: neither
+      # holds a seat, and "declined" is not meant to be a permanent ban — the
+      # transition table has allowed declined → pending/attending all along, it
+      # was only this guard that made it unreachable. Anything else that already
+      # exists is still a duplicate join and rejected as before.
+      if existing&.status == "waitlisted"
+        return render json: ParticipantBlueprint.render(existing, view: :with_message)
+      end
 
-    # Only a status that counts toward capacity needs the check — a "pending"
-    # join (awaiting approval) doesn't occupy a seat yet, matching sails/'s
-    # "only count confirmed attendees; pending waits until approval". A
-    # cancelled row occupies nothing, so re-joining takes a seat like a first
-    # join does.
-    if status == "attending" && (err = capacity_error)
-      return render_error(err)
-    end
+      if existing && !existing.cancelled? && existing.status != "declined"
+        return render_error("User can only participate once per event")
+      end
 
-    participant.assign_attributes(status: status, registered_at: Time.current)
+      # registered_at is re-stamped on reuse: they signed up again, and the old
+      # value would misreport when. It is set on this path at all because the
+      # ticket flow always stamped it and the free/direct join never did,
+      # leaving the signup time blank for exactly the events that have no
+      # tickets.
+      participant = existing || @event.participants.new(user: current_user)
 
-    ActiveRecord::Base.transaction do
+      # Only a status that counts toward capacity needs the check — a "pending"
+      # join (awaiting approval) doesn't occupy a seat yet, matching sails/'s
+      # "only count confirmed attendees; pending waits until approval". A
+      # cancelled row occupies nothing, so re-joining takes a seat like a first
+      # join does.
+      if status == "attending"
+        @event.promote_waitlist!(initiator: current_user)
+        if (error = @event.participant_capacity_error)
+          return render_error(error) unless @event.waitlist_enabled?
+
+          status = "waitlisted"
+        end
+      end
+
+      now = Time.current
+      participant.assign_attributes(status: status, registered_at: now, cancelled_at: nil, checked_in_at: nil,
+                                    waitlisted_at: status == "waitlisted" ? now : nil)
+      if params[:participant].respond_to?(:key?) && params[:participant].key?(:message)
+        participant.message = params[:participant][:message]
+      end
+
       participant.save!
       @event.increment!(:participant_count) if status == "attending"
 
@@ -100,9 +156,10 @@ class Api::V1::ParticipantsController < Api::BaseController
           end
         end
       end
-    end
 
-    render json: ParticipantBlueprint.render(participant), status: :created
+      participant.notify_registration!(initiator: current_user)
+      render json: ParticipantBlueprint.render(participant, view: :with_message), status: :created
+    end
   rescue ActiveRecord::RecordInvalid => e
     render_error(e.record.errors.full_messages.join(", "))
   end
@@ -111,25 +168,49 @@ class Api::V1::ParticipantsController < Api::BaseController
   def update
     return destroy if params.dig(:participant, :status) == "cancelled"
 
-    participant = @event.participants.find(params[:id])
-    unless participant.user_id == current_user.id
-      return render json: { error: "Forbidden" }, status: :forbidden
-    end
+    @event.with_lock do
+      participant = @event.participants.find(params[:id])
+      return render_error("Forbidden", status: :forbidden) unless participant.user_id == current_user.id
 
-    new_status = params.dig(:participant, :status)
-    if participant.seated? && new_status != "attending" && participant.ticket_items.any? { |order| refundable_charge?(order) }
-      return render_error("refund required before cancel")
-    end
+      participant.event = @event
+      new_status = params.dig(:participant, :status)
+      return render_error("invalid registration status") if new_status == "waitlisted"
+      if participant.seated? && new_status != "attending" && participant.ticket_items.any? { |order| refundable_charge?(order) }
+        return render_error("refund required before cancel")
+      end
+      if %w[attending pending].include?(new_status) && participant.status != new_status && @event.tickets.exists?
+        return render_error("register through an event ticket; pending registrations require organizer approval")
+      end
+      if new_status == "pending" && @event.waitlist_enabled?
+        return render_error("submit a new application to register")
+      end
+      if participant.status == "waitlisted" && new_status != "cancelled"
+        return render_error("waitlisted participants must wait for an available seat")
+      end
 
-    was_seated = participant.seated?
-    will_be_seated = Participant::SEATED.include?(new_status)
-    if will_be_seated && !was_seated && (err = capacity_error)
-      return render_error(err)
-    end
+      was_seated = participant.seated?
+      if new_status == "attending" && !was_seated
+        return render_error("registration is closed") if @event.registration_closed?
+        authorize @event, :join? if @event.group.can_join_event == "ticket"
+        if @event.waitlist_enabled?
+          if @event.require_approval || @event.form_id.present?
+            return render_error("registration requires approval; submit an application")
+          end
+          authorize @event, :join? unless @event.group.can_join_event == "ticket"
 
-    # transition! moves participant_count itself — the seat follows the status.
-    participant.transition!(new_status)
-    render json: ParticipantBlueprint.render(participant)
+          @event.promote_waitlist!(initiator: current_user)
+          new_status = "waitlisted" if @event.participant_capacity_error
+        elsif (error = @event.participant_capacity_error)
+          return render_error(error)
+        end
+      end
+
+      restart = %w[declined cancelled].include?(participant.status) && %w[attending waitlisted].include?(new_status)
+      attrs = restart ? { registered_at: Time.current, checked_in_at: nil } : {}
+      participant.transition!(new_status, **attrs)
+      @event.promote_waitlist!(initiator: current_user) if was_seated && !participant.seated?
+      render json: ParticipantBlueprint.render(participant)
+    end
   rescue Participant::InvalidTransition => e
     render_error(e.message)
   rescue ActiveRecord::RecordInvalid => e
@@ -146,14 +227,40 @@ class Api::V1::ParticipantsController < Api::BaseController
   # create an order too). Keeping the row preserves the audit trail and lets
   # a later refund still reach the participant.
   def destroy
+    if @event.waitlist_enabled?
+      handled = @event.with_lock do
+        next false unless @event.waitlist_enabled?
+
+        participant = @event.participants.find(params[:id])
+        return render_error("Forbidden", status: :forbidden) unless participant.user_id == current_user.id || roster_manager?
+
+        next false if participant.ticket_items.exists?
+
+        participant.event = @event
+        was_seated = participant.seated?
+        unless participant.cancelled?
+          previous_status = participant.status
+          participant.transition!(:cancelled)
+          record_withdrawal!(participant, previous_status)
+        end
+        @event.promote_waitlist!(initiator: current_user) if was_seated
+        true
+      end
+      return head :no_content if handled
+    end
+
     participant = @event.participants.find(params[:id])
-    unless participant.user_id == current_user.id || EventPolicy.new(current_user, @event).update?
+    unless participant.user_id == current_user.id || roster_manager?
       return render json: { error: "Forbidden" }, status: :forbidden
     end
     return head :no_content if participant.status == "cancelled" # idempotent
 
     ActiveRecord::Base.transaction do
       orders = participant.ticket_items.order(:id).lock.to_a
+      participant.lock!
+      next if participant.cancelled?
+
+      previous_status = participant.status
       if participant.user_id == current_user.id && orders.any? { |order| refundable_charge?(order) }
         return render_error("refund required before cancel")
       end
@@ -165,8 +272,11 @@ class Api::V1::ParticipantsController < Api::BaseController
       # transition! actually ran.
       participant.reload
       participant.transition!(:cancelled) unless participant.cancelled?
+      record_withdrawal!(participant, previous_status)
     end
     head :no_content
+  rescue TicketItem::PaymentStillOpen => e
+    render_error(e.message)
   rescue Participant::InvalidTransition
     # Two withdrawals in flight at once — a double-click on the cancel button,
     # which is a thing people do to a button that reloads the page. The other
@@ -181,13 +291,31 @@ class Api::V1::ParticipantsController < Api::BaseController
   # Event owner or group admin/owner moves a pending (requires-approval) participant to attending.
   def approve
     authorize @event, :update?
-    participant = @event.participants.find(params[:id])
-    return render_error("participant is not pending") unless participant.status == "pending"
+    @event.with_lock do
+      participant = @event.participants.find(params[:id])
+      return render_error("participant is not pending") unless participant.status == "pending"
+      unless EventPolicy.new(participant.user, @event).group_pass_allows_join?
+        return render_error("the participant needs a group pass valid for this event")
+      end
 
-    participant.transition!(:attending)
-    sync_form_submission!(participant, "approved")
-    EventMailer.participant_approved(participant_id: participant.id).deliver_later
-    render json: ParticipantBlueprint.render(participant)
+      participant.event = @event
+      return render_error("registration is closed") if @event.registration_closed?
+
+      status = "attending"
+      if @event.waitlist_enabled?
+        @event.promote_waitlist!(initiator: current_user)
+        status = "waitlisted" if @event.participant_capacity_error
+      elsif (error = @event.participant_capacity_error)
+        return render_error(error)
+      end
+      participant.transition!(status)
+      sync_form_submission!(participant, "approved")
+      if participant.seated?
+        participant.notify_registration!(initiator: current_user)
+        EventMailer.participant_approved(participant_id: participant.id).deliver_later
+      end
+      render json: ParticipantBlueprint.render(participant)
+    end
   rescue ActiveRecord::RecordNotFound
     render_not_found
   end
@@ -197,13 +325,18 @@ class Api::V1::ParticipantsController < Api::BaseController
   # Event owner or group admin/owner declines a pending applicant.
   def reject
     authorize @event, :update?
-    participant = @event.participants.find(params[:id])
-    return render_error("participant is not pending") unless participant.status == "pending"
+    @event.with_lock do
+      participant = @event.participants.find(params[:id])
+      return render_error("participant is not pending or waitlisted") unless %w[pending waitlisted].include?(participant.status)
 
-    participant.transition!(:declined)
-    sync_form_submission!(participant, "rejected")
-    EventMailer.participant_rejected(participant_id: participant.id).deliver_later
-    render json: ParticipantBlueprint.render(participant)
+      previous_status = participant.status
+      participant.transition!(:declined)
+      Activity.create!(item: participant, initiator: current_user, action: "registration/rejection_recorded",
+        payload: { event_id: @event.id, user_id: participant.user_id, previous_status: previous_status, status: participant.status })
+      sync_form_submission!(participant, "rejected")
+      EventMailer.participant_rejected(participant_id: participant.id).deliver_later
+      render json: ParticipantBlueprint.render(participant)
+    end
   rescue ActiveRecord::RecordNotFound
     render_not_found
   end
@@ -216,8 +349,8 @@ class Api::V1::ParticipantsController < Api::BaseController
   # column made every registrant look checked in.
   def check_in
     authorize @event, :update?
-    # .active — someone who withdrew is not at the door.
-    participant = @event.participants.active.find_by(user_id: params[:user_id])
+    # A waitlisted participant has not been assigned a seat.
+    participant = @event.participants.active.where.not(status: "waitlisted").find_by(user_id: params[:user_id])
     return render_error("user is not a participant of this event") unless participant
 
     participant.update!(checked_in_at: Time.current)
@@ -248,18 +381,53 @@ class Api::V1::ParticipantsController < Api::BaseController
     order.amount.to_i.positive? && order.status.in?(%w[succeeded partially_refunded disputed])
   end
 
+  def record_withdrawal!(participant, previous_status)
+    action = participant.user_id == current_user.id ? "registration/withdrawal_recorded" : "registration/removal_recorded"
+    Activity.create!(item: participant, initiator: current_user, action: action,
+      payload: { event_id: @event.id, user_id: participant.user_id, previous_status: previous_status, status: participant.status })
+  end
+
   def release_orders!(orders)
     orders.each do |item|
       case item.status
       when "pending"
-        item.cancel # marks cancelled and releases the hold
+        item.cancel(actor: current_user) # marks cancelled and releases the hold
       when "succeeded"
         # Free/comped: nothing to refund, so retire the order outright. Paid:
         # leave it succeeded and refundable.
-        item.transition!(:cancelled) if item.amount.to_i.zero?
+        item.transition!(:cancelled, source: "api", actor: current_user) if item.amount.to_i.zero?
         item.release_resources!
       end
     end
+  end
+
+  def roster_manager?
+    return false unless current_user
+
+    EventPolicy.new(current_user, @event).update? || @event.owner_id == current_user.id
+  end
+
+  def registration_payload(participant, detail: false)
+    event = participant.event
+    rendered = if detail
+      EventBlueprint.render_as_hash(
+        event,
+        view: :extended,
+        include_participants: false,
+        current_participant: participant,
+        reveal_image_note: participant.confirmed_public? || EventPolicy.new(current_user, event).update?
+      )
+    else
+      EventBlueprint.render_as_hash(event)
+    end
+    payload = {
+      "participant" => ParticipantBlueprint.render_as_hash(participant, view: :with_message),
+      "event" => rendered
+    }
+    if detail
+      payload["pending_ticket_item_id"] = TicketItem.where(participant_id: participant.id, status: "pending").order(created_at: :desc).pick(:id)
+    end
+    payload
   end
 
   def set_event
@@ -268,18 +436,4 @@ class Api::V1::ParticipantsController < Api::BaseController
     render_not_found
   end
 
-  # Only "attending" participants occupy a seat — mirrors
-  # TicketsController#rsvp's venue-capacity check and the same
-  # @event.participant_count counter it maintains, extended here to also
-  # cover max_participant (rsvp has no ticket-quantity-independent event cap
-  # to check; the free/direct-join path does).
-  def capacity_error
-    return "event is full" if @event.max_participant && @event.participant_count.to_i >= @event.max_participant
-
-    if @event.venue&.capacity.to_i > 0 && @event.participant_count.to_i >= @event.venue.capacity
-      return "exceed venue capacity"
-    end
-
-    nil
-  end
 end

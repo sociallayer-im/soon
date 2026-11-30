@@ -1,6 +1,33 @@
 require "test_helper"
 
 class Api::V1::MembershipsControllerTest < ActionDispatch::IntegrationTest
+  test "email lookup requires group management and returns only matching members" do
+    owner = create_user
+    manager = create_user
+    member = create_user
+    outsider = create_user
+    group = create_group(owner: owner)
+    create_membership(group: group, user: manager, role: "manager")
+    create_membership(group: group, user: member, role: "member")
+    path = "/api/v1/groups/#{group.id}/memberships/lookup_emails"
+    query = { user_ids: [member.id.to_s, outsider.id.to_s], usernames: [owner.name, member.name, outsider.name] }
+
+    post path, params: query, as: :json
+    assert_response :unauthorized
+
+    post path, params: query, headers: auth_headers(member), as: :json
+    assert_response :forbidden
+
+    post path, params: query, headers: auth_headers(manager), as: :json
+    assert_response :ok
+    assert_equal [owner, member].sort_by { |u| u.id.to_s }.map { |u| { "id" => u.id.to_s, "username" => u.name, "email" => u.email } },
+      json_response.fetch("data").sort_by { |row| row.fetch("id") }
+    assert_includes response.headers["Cache-Control"], "no-store"
+
+    post path, params: { user_ids: member.id.to_s }, headers: auth_headers(manager), as: :json
+    assert_response :unprocessable_entity
+  end
+
   test "create is admin-only direct-add, not self-join" do
     owner = create_user
     outsider = create_user

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_09_09_030000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_30_090000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -140,6 +140,32 @@ ActiveRecord::Schema[8.1].define(version: 2026_09_09_030000) do
     t.index ["voucher_id"], name: "index_badges_on_voucher_id"
   end
 
+  create_table "blocks", id: :string, force: :cascade do |t|
+    t.datetime "created_at", null: false
+    t.string "target_user_id", null: false
+    t.string "user_id", null: false
+    t.index ["target_user_id"], name: "index_blocks_on_target_user_id"
+    t.index ["user_id", "target_user_id"], name: "index_blocks_on_user_id_and_target_user_id", unique: true
+  end
+
+  create_table "campaigns", id: :string, force: :cascade do |t|
+    t.datetime "created_at", null: false
+    t.string "event_ids", default: [], null: false, array: true
+    t.string "featured_image_url"
+    t.string "group_id"
+    t.text "introduction"
+    t.string "kicker"
+    t.string "owner_id", null: false
+    t.string "resource_links", default: [], null: false, array: true
+    t.integer "round", default: 1, null: false
+    t.string "status", default: "draft", null: false
+    t.string "title", null: false
+    t.datetime "updated_at", null: false
+    t.index ["group_id"], name: "index_campaigns_on_group_id"
+    t.index ["owner_id"], name: "index_campaigns_on_owner_id"
+    t.index ["status"], name: "index_campaigns_on_status"
+  end
+
   create_table "cart_items", id: :string, force: :cascade do |t|
     t.string "cart_id", null: false
     t.datetime "created_at", null: false
@@ -186,7 +212,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_09_09_030000) do
 
   create_table "comments", id: :string, force: :cascade do |t|
     t.string "badge_id"
-    t.string "comment_type", null: false, comment: "checkin | chat | comment | star | feedback"
+    t.string "comment_type", null: false, comment: "checkin | chat | comment | star | feedback | recommendation"
     t.text "content"
     t.string "content_type", default: "text"
     t.datetime "created_at", null: false
@@ -205,6 +231,47 @@ ActiveRecord::Schema[8.1].define(version: 2026_09_09_030000) do
     t.index ["item_type", "item_id", "removed"], name: "index_comments_on_item_type_and_item_id_and_removed"
     t.index ["user_id", "comment_type"], name: "index_comments_on_user_id_and_comment_type"
     t.index ["user_id"], name: "index_comments_on_user_id"
+  end
+
+  create_table "community_project_comments", id: :string, force: :cascade do |t|
+    t.string "community_project_id", null: false
+    t.text "content", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.string "user_id", null: false
+    t.index ["community_project_id"], name: "index_community_project_comments_on_community_project_id"
+    t.index ["user_id"], name: "index_community_project_comments_on_user_id"
+  end
+
+  create_table "community_project_members", id: :string, force: :cascade do |t|
+    t.datetime "accepted_at"
+    t.string "community_project_id", null: false
+    t.datetime "created_at", null: false
+    t.string "role"
+    t.datetime "updated_at", null: false
+    t.string "user_id", null: false
+    t.index ["community_project_id", "user_id"], name: "idx_on_community_project_id_user_id_8837269400", unique: true
+    t.index ["community_project_id"], name: "index_community_project_members_on_community_project_id"
+    t.index ["user_id"], name: "index_community_project_members_on_user_id"
+  end
+
+  create_table "community_projects", id: :string, force: :cascade do |t|
+    t.text "content"
+    t.string "cover_url"
+    t.datetime "created_at", null: false
+    t.jsonb "gallery", default: [], null: false
+    t.string "group_id", null: false
+    t.string "icon_url"
+    t.datetime "published_at"
+    t.string "status", default: "draft", null: false
+    t.string "tagline"
+    t.string "title", null: false
+    t.datetime "updated_at", null: false
+    t.string "user_id", null: false
+    t.string "website_url"
+    t.index ["group_id", "status", "published_at"], name: "idx_on_group_id_status_published_at_d92397943e"
+    t.index ["group_id"], name: "index_community_projects_on_group_id"
+    t.index ["user_id"], name: "index_community_projects_on_user_id"
   end
 
   create_table "coupon_redemptions", id: :string, force: :cascade do |t|
@@ -272,6 +339,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_09_09_030000) do
 
   create_table "events", id: :string, force: :cascade do |t|
     t.string "category"
+    t.string "city"
     t.text "content"
     t.datetime "created_at", null: false
     t.datetime "end_time"
@@ -306,6 +374,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_09_09_030000) do
     t.datetime "updated_at", null: false
     t.string "venue_id"
     t.string "visibility", default: "normal", comment: "normal | open_registration | unlisted"
+    t.index ["city"], name: "index_events_on_city"
     t.index ["form_id"], name: "index_events_on_form_id"
     t.index ["group_id"], name: "index_events_on_group_id"
     t.index ["owner_id"], name: "index_events_on_owner_id"
@@ -459,6 +528,17 @@ ActiveRecord::Schema[8.1].define(version: 2026_09_09_030000) do
     t.string "user_id", null: false
     t.index ["uri"], name: "index_fed_participations_on_uri", unique: true
     t.index ["user_id", "fed_event_id"], name: "index_fed_participations_on_user_id_and_fed_event_id", unique: true
+  end
+
+  create_table "follows", id: :string, force: :cascade do |t|
+    t.datetime "created_at", null: false
+    t.string "status", default: "active", null: false
+    t.string "target_id", null: false
+    t.string "target_type", null: false
+    t.datetime "updated_at", null: false
+    t.string "user_id", null: false
+    t.index ["user_id", "target_type", "target_id"], name: "index_follows_on_user_id_and_target_type_and_target_id", unique: true
+    t.index ["user_id"], name: "index_follows_on_user_id"
   end
 
   create_table "form_answers", id: :string, force: :cascade do |t|
@@ -646,6 +726,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_09_09_030000) do
     t.string "can_post_topic", default: "member", comment: "manager | member | everyone"
     t.string "can_publish_event", default: "everyone", comment: "manager | member | everyone"
     t.string "can_view_event", default: "everyone", comment: "manager | member | everyone"
+    t.string "city"
+    t.boolean "community_projects_enabled", default: false, null: false
+    t.text "community_projects_intro"
     t.datetime "created_at", null: false
     t.string "custom_domain"
     t.string "custom_domain_pending"
@@ -687,6 +770,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_09_09_030000) do
     t.datetime "updated_at", null: false
     t.string "venue_tag_list", default: [], array: true
     t.string "venue_union", array: true
+    t.index ["city"], name: "index_groups_on_city"
     t.index ["custom_domain"], name: "index_groups_on_custom_domain", unique: true, where: "(custom_domain IS NOT NULL)"
     t.index ["name"], name: "index_groups_on_name", unique: true
     t.index ["parent_id"], name: "index_groups_on_parent_id"
@@ -719,6 +803,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_09_09_030000) do
     t.text "content"
     t.string "cover_url"
     t.datetime "created_at", null: false
+    t.string "demo_links", default: [], null: false, array: true
     t.string "demo_url"
     t.string "flag_reason"
     t.datetime "flagged_at"
@@ -727,6 +812,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_09_09_030000) do
     t.integer "members_count", default: 0, null: false
     t.boolean "recruiting", default: false, null: false
     t.datetime "rejected_at"
+    t.string "repo_links", default: [], null: false, array: true
     t.string "repo_url"
     t.text "review_note"
     t.string "seeking", default: [], null: false, array: true
@@ -736,12 +822,15 @@ ActiveRecord::Schema[8.1].define(version: 2026_09_09_030000) do
     t.string "tech", default: [], null: false, array: true
     t.string "title", null: false
     t.string "track_id"
+    t.string "track_ids", default: [], null: false, array: true
     t.datetime "updated_at", null: false
     t.string "user_id", null: false
+    t.string "video_links", default: [], null: false, array: true
     t.string "video_url"
     t.index ["hackathon_id", "recruiting"], name: "index_hackathon_projects_on_hackathon_id_and_recruiting"
     t.index ["hackathon_id", "submitted_at"], name: "index_hackathon_projects_on_hackathon_id_and_submitted_at"
     t.index ["hackathon_id", "track_id"], name: "index_hackathon_projects_on_hackathon_id_and_track_id"
+    t.index ["track_ids"], name: "index_hackathon_projects_on_track_ids", using: :gin
     t.index ["user_id"], name: "index_hackathon_projects_on_user_id"
   end
 
@@ -964,11 +1053,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_09_09_030000) do
     t.string "message"
     t.string "payment_status", comment: "derived summary of this participant's ticket_items; see Participant#refresh_payment_status!"
     t.datetime "registered_at"
-    t.string "status", default: "attending", null: false, comment: "attending | pending | declined | maybe | cancelled — see Participant"
+    t.string "status", default: "attending", null: false, comment: "attending | pending | waitlisted | declined | maybe | cancelled — see Participant"
     t.datetime "updated_at", null: false
     t.string "user_id"
     t.string "voucher_id"
+    t.datetime "waitlisted_at"
     t.index ["event_id", "status"], name: "index_participants_on_event_id_and_status"
+    t.index ["event_id", "waitlisted_at", "id"], name: "index_participants_on_waitlist", where: "((status)::text = 'waitlisted'::text)"
     t.index ["event_id"], name: "index_participants_on_event_id"
     t.index ["fed_actor_id", "event_id"], name: "index_participants_on_fed_actor_id_and_event_id", unique: true, where: "(fed_actor_id IS NOT NULL)"
     t.index ["fed_join_uri"], name: "index_participants_on_fed_join_uri", unique: true, where: "(fed_join_uri IS NOT NULL)"
@@ -1140,7 +1231,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_09_09_030000) do
     t.string "ticket_item_id"
     t.datetime "updated_at", null: false
     t.index ["refundable_type", "refundable_id"], name: "index_refunds_on_refundable_type_and_refundable_id"
-    t.index ["refundable_type", "refundable_id"], name: "index_refunds_one_live_full_refund_per_refundable", unique: true, where: "(full_refund AND ((status)::text = ANY ((ARRAY['pending'::character varying, 'succeeded'::character varying])::text[])))"
+    t.index ["refundable_type", "refundable_id"], name: "index_refunds_one_live_full_refund_per_refundable", unique: true, where: "(full_refund AND ((status)::text = ANY (ARRAY[('pending'::character varying)::text, ('succeeded'::character varying)::text])))"
     t.index ["ticket_item_id"], name: "index_refunds_on_ticket_item_id"
     t.index ["ticket_item_id"], name: "index_refunds_one_live_full_refund_per_item", unique: true, where: "(full_refund AND ((status)::text = ANY (ARRAY[('pending'::character varying)::text, ('succeeded'::character varying)::text])))"
   end
@@ -1165,6 +1256,34 @@ ActiveRecord::Schema[8.1].define(version: 2026_09_09_030000) do
     t.index ["topic_id", "created_at"], name: "index_replies_on_topic_and_created_alive", where: "((deleted_at IS NULL) AND (flagged_at IS NULL))"
     t.index ["topic_id", "created_at"], name: "index_replies_on_topic_id_and_created_at"
     t.index ["user_id"], name: "index_replies_on_user_id"
+  end
+
+  create_table "reports", id: :string, force: :cascade do |t|
+    t.datetime "created_at", null: false
+    t.text "note"
+    t.string "reason", null: false
+    t.string "resolved_by_id"
+    t.string "status", default: "open", null: false
+    t.string "target_id"
+    t.string "target_type", null: false
+    t.datetime "updated_at", null: false
+    t.string "user_id", null: false
+    t.index ["status"], name: "index_reports_on_status"
+    t.index ["user_id"], name: "index_reports_on_user_id"
+  end
+
+  create_table "reviews", id: :string, force: :cascade do |t|
+    t.string "campaign_id", null: false
+    t.datetime "created_at", null: false
+    t.string "decided_by_id"
+    t.text "note"
+    t.integer "round", null: false
+    t.string "scope", default: "creator", null: false
+    t.jsonb "snapshot", default: {}, null: false
+    t.string "status", default: "pending", null: false
+    t.datetime "updated_at", null: false
+    t.index ["campaign_id", "status"], name: "index_reviews_on_campaign_id_and_status"
+    t.index ["campaign_id"], name: "index_reviews_on_campaign_id"
   end
 
   create_table "shipment_items", id: :string, force: :cascade do |t|
@@ -1318,6 +1437,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_09_09_030000) do
     t.string "group_id"
     t.decimal "original_price", precision: 40
     t.datetime "paid_at"
+    t.boolean "inventory_reserved", default: true, null: false
     t.string "participant_id"
     t.string "payment_method_id"
     t.string "payment_provider", comment: "stripe | evm | free"
@@ -1477,8 +1597,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_09_09_030000) do
     t.string "sol"
     t.string "telegram_id"
     t.datetime "updated_at", null: false
+    t.string "wechat_mini_openid"
     t.string "wechat_openid"
     t.string "wechat_unionid"
+    t.string "wechat_web_openid"
     t.index ["admin"], name: "index_users_on_admin", where: "admin"
     t.index ["email"], name: "index_users_on_email", unique: true
     t.index ["eth"], name: "index_users_on_eth", unique: true
@@ -1486,8 +1608,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_09_09_030000) do
     t.index ["phone"], name: "index_users_on_phone", unique: true
     t.index ["ref_id"], name: "index_users_on_ref_id", where: "(ref_id IS NOT NULL)"
     t.index ["sol"], name: "index_users_on_sol", unique: true
+    t.index ["wechat_mini_openid"], name: "index_users_on_wechat_mini_openid", unique: true, where: "(wechat_mini_openid IS NOT NULL)"
     t.index ["wechat_openid"], name: "index_users_on_wechat_openid", unique: true, where: "(wechat_openid IS NOT NULL)"
     t.index ["wechat_unionid"], name: "index_users_on_wechat_unionid", unique: true, where: "(wechat_unionid IS NOT NULL)"
+    t.index ["wechat_web_openid"], name: "index_users_on_wechat_web_openid", unique: true, where: "(wechat_web_openid IS NOT NULL)"
   end
 
   create_table "venues", id: :string, force: :cascade do |t|
@@ -1604,6 +1728,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_09_09_030000) do
   add_foreign_key "badges", "users", column: "creator_id"
   add_foreign_key "badges", "users", column: "owner_id"
   add_foreign_key "badges", "vouchers"
+  add_foreign_key "blocks", "users"
+  add_foreign_key "blocks", "users", column: "target_user_id"
+  add_foreign_key "campaigns", "groups"
+  add_foreign_key "campaigns", "users", column: "owner_id"
   add_foreign_key "cart_items", "carts"
   add_foreign_key "cart_items", "product_variants"
   add_foreign_key "carts", "shops"
@@ -1616,6 +1744,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_09_09_030000) do
   add_foreign_key "comments", "comments", column: "reply_parent_id"
   add_foreign_key "comments", "fed_actors", on_delete: :cascade
   add_foreign_key "comments", "users"
+  add_foreign_key "community_project_comments", "community_projects", on_delete: :cascade
+  add_foreign_key "community_project_comments", "users"
+  add_foreign_key "community_project_members", "community_projects", on_delete: :cascade
+  add_foreign_key "community_project_members", "users"
+  add_foreign_key "community_projects", "groups"
+  add_foreign_key "community_projects", "users"
   add_foreign_key "coupon_redemptions", "coupons"
   add_foreign_key "coupon_redemptions", "orders"
   add_foreign_key "coupon_redemptions", "users"
@@ -1631,6 +1765,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_09_09_030000) do
   add_foreign_key "fed_follows", "fed_actors"
   add_foreign_key "fed_participations", "fed_events"
   add_foreign_key "fed_participations", "users"
+  add_foreign_key "follows", "users"
   add_foreign_key "form_answers", "form_fields"
   add_foreign_key "form_answers", "form_submissions"
   add_foreign_key "form_fields", "forms"
@@ -1687,6 +1822,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_09_09_030000) do
   add_foreign_key "products", "shops"
   add_foreign_key "replies", "topics"
   add_foreign_key "replies", "users"
+  add_foreign_key "reports", "users"
+  add_foreign_key "reports", "users", column: "resolved_by_id"
+  add_foreign_key "reviews", "campaigns"
+  add_foreign_key "reviews", "users", column: "decided_by_id"
   add_foreign_key "shipment_items", "order_items"
   add_foreign_key "shipment_items", "shipments"
   add_foreign_key "shipments", "orders"

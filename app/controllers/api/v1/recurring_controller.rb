@@ -1,4 +1,6 @@
 class Api::V1::RecurringController < Api::BaseController
+  EventCancellationInProgress = Class.new(StandardError)
+
   # A recurring series belongs to a public event page (the "Repeating Events"
   # list on event/detail), which anonymous visitors can read — and the frontend
   # fetches it with no token both server-side and from RecurringListBtn. Without
@@ -28,7 +30,8 @@ class Api::V1::RecurringController < Api::BaseController
   def create
     group = Group.find_by(id: params[:group_id])
     return render_not_found unless group
-    authorize Event.new(group: group, owner: current_user), :create?
+    ticket_required = group.can_publish_event == "ticket"
+    authorize Event.new(group: group, owner: current_user), :create? unless ticket_required
 
     interval = params[:interval].to_s
     return render_error("invalid interval (day|week|month)") unless Recurring::INTERVALS.key?(interval)
@@ -71,11 +74,18 @@ class Api::V1::RecurringController < Api::BaseController
         interval: interval, event_count: count, timezone: zone.name
       )
       occurrences.each do |occ_start|
-        Event.create!(event_attributes.merge(
+        event = Event.new(event_attributes.merge(
           group: group, owner: current_user, recurring_id: recurring.id,
           venue_id: venue&.id, start_time: occ_start, end_time: occ_start + duration,
           timezone: zone.name
         ))
+        if ticket_required
+          authorize event, :create?
+          if group.require_event_approval && event.status != "draft" && !GroupPolicy.new(current_user, group).manage?
+            event.status = "pending"
+          end
+        end
+        event.save!
       end
     end
 
@@ -120,8 +130,13 @@ class Api::V1::RecurringController < Api::BaseController
     end
 
     attrs = event_attributes
+    return render_error("use the cancellation endpoint") if %w[cancelling cancelled].include?(attrs[:status]) || (attrs.key?(:status) && events.any?(&:cancellation_started?))
     ActiveRecord::Base.transaction do
-      events.each do |event|
+      events.sort_by(&:id).each do |event|
+        event.lock!
+        if attrs.key?(:status) && event.cancellation_started?
+          raise EventCancellationInProgress, "use the cancellation endpoint"
+        end
         changes = attrs.dup
         changes[:start_time] = event.start_time + start_diff.seconds if params.key?(:start_time_diff)
         changes[:end_time]   = event.end_time + end_diff.seconds if params.key?(:end_time_diff)
@@ -131,6 +146,8 @@ class Api::V1::RecurringController < Api::BaseController
     end
 
     render json: RecurringBlueprint.render(Recurring.find(params[:recurring_id]), view: :with_events)
+  rescue EventCancellationInProgress => e
+    render_error(e.message)
   rescue ActiveRecord::RecordInvalid => e
     render_error(e.record.errors.full_messages.join(", "))
   end
@@ -140,10 +157,14 @@ class Api::V1::RecurringController < Api::BaseController
   def cancel
     events = selected_events(params[:recurring_id], selector: params[:selector], pivot_id: params[:event_id])
     return if performed?
-    authorize events.first, :update?
+    events.each { |event| authorize event, :destroy? }
 
-    Event.where(id: events.map(&:id)).update_all(status: "cancelled", updated_at: Time.current)
-    render json: { result: "ok", cancelled: events.size }
+    Event.transaction do
+      events.sort_by(&:id).each { |event| event.cancel_by!(current_user) }
+    end
+    pending = events.count { |event| event.status == "cancelling" }
+    render json: { result: "ok", cancelled: events.count(&:cancelled?), cancelling: pending },
+      status: pending.positive? ? :accepted : :ok
   end
 
   private

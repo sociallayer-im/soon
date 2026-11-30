@@ -15,6 +15,9 @@ class Group < ApplicationRecord
   has_many :topics, dependent: :restrict_with_error
   has_many :polls, dependent: :restrict_with_error
   has_many :hackathons, dependent: :restrict_with_error
+  has_many :community_projects, dependent: :restrict_with_error
+
+  validates :community_projects_intro, length: { maximum: 3000 }
   has_many :venues, dependent: :destroy
   # Removing a venue is a soft delete (VenuesController#destroy sets archived),
   # so `venues` still contains removed rows — it exists for dependent: :destroy
@@ -119,7 +122,7 @@ class Group < ApplicationRecord
   def add_member(user_id, role)
     membership = memberships.find_by(user_id: user_id)
     if membership
-      membership.update!(role: role, expires_at: nil)
+      membership.update!(role: role, expires_at: nil, active: true)
     else
       membership = memberships.create!(user_id: user_id, role: role, active: true)
     end

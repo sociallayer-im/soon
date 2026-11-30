@@ -18,7 +18,7 @@ class Api::V1::EventsController < Api::BaseController
   # is_attending/is_starred/is_owner flags.
   def index
     cache_when_anonymous!(max_age: 30)
-    scope = Event.includes(:group, :place, :venue, :owner, :track).visible_to(current_user)
+    scope = Event.includes(:group, :place, :venue, :owner, :track, tickets: :payment_methods).visible_to(current_user)
     scope = apply_filters(scope)
     render_collection scope, blueprint: EventBlueprint, **personalization_options
   end
@@ -69,20 +69,26 @@ class Api::V1::EventsController < Api::BaseController
     # group_id is intentionally not updatable — moving an event into another
     # group would escape the authorization that was checked against its current
     # group. venue/track references are re-validated against the current group.
-    attrs = event_params.to_h.except("group_id")
-    gate_pinned!(attrs, @event.group)
-    gate_pending_status!(attrs, @event)
-    normalize_times!(attrs, group: @event.group, current_tz: @event.timezone)
-    @event.assign_attributes(attrs)
-    if (err = reference_error(@event))
-      return render_error(err)
-    end
-    if @event.save
-      apply_group_ticket_designation!(@event)
-      notify_attendees_of_update if calendar_relevant_change?
-      render json: EventBlueprint.render(@event)
-    else
-      render_error(@event.errors.full_messages.join(", "))
+    @event.with_lock do
+      attrs = event_params.to_h.except("group_id")
+      return render_error("use the cancellation endpoint") if %w[cancelling cancelled].include?(attrs["status"]) || (@event.cancellation_started? && attrs.key?("status"))
+      gate_pinned!(attrs, @event.group)
+      gate_pending_status!(attrs, @event)
+      normalize_times!(attrs, group: @event.group, current_tz: @event.timezone)
+      @event.assign_attributes(attrs)
+      if (err = reference_error(@event))
+        return render_error(err)
+      end
+      if @event.save
+        apply_group_ticket_designation!(@event)
+        notify_attendees_of_update if calendar_relevant_change?
+        if @event.saved_change_to_max_participant? || @event.saved_change_to_venue_id? || @event.saved_change_to_status?
+          @event.promote_waitlist!(initiator: current_user)
+        end
+        render json: EventBlueprint.render(@event)
+      else
+        render_error(@event.errors.full_messages.join(", "))
+      end
     end
   end
 
@@ -90,8 +96,9 @@ class Api::V1::EventsController < Api::BaseController
   # participant/ticket/coupon) — it flips status to cancelled and keeps the record.
   def destroy
     authorize @event
-    @event.update(status: "cancelled")
-    notify_attendees_of_cancellation
+    @event.cancel_by!(current_user)
+    return render json: { status: @event.status }, status: :accepted if @event.status == "cancelling"
+
     head :no_content
   end
 
@@ -99,7 +106,7 @@ class Api::V1::EventsController < Api::BaseController
   # caller manages (the dashboard inbox).
   def pending_approval
     managed = current_user.memberships.where(role: %w[manager owner]).select(:group_id)
-    scope = Event.includes(:group, :place, :venue, :owner, :track)
+    scope = Event.includes(:group, :place, :venue, :owner, :track, tickets: :payment_methods)
                  .where(status: "pending", group_id: managed).order(:start_time)
     render_collection scope, blueprint: EventBlueprint
   end
@@ -151,7 +158,8 @@ class Api::V1::EventsController < Api::BaseController
     end
     if params[:attendee_id].present?
       attendee = User.resolve!(params[:attendee_id])
-      scope = scope.where(id: Participant.where(user_id: attendee.id, status: "attending").select(:event_id))
+      participant_status = params[:participant_status].presence || "attending"
+      scope = scope.where(id: Participant.where(user_id: attendee.id, status: participant_status).select(:event_id))
     end
     if params[:co_host_id].present?
       co_host = User.resolve!(params[:co_host_id])
@@ -175,6 +183,7 @@ class Api::V1::EventsController < Api::BaseController
     if params[:tags].present?
       scope = scope.where("tags && ARRAY[?]::varchar[]", Array(params[:tags]))
     end
+    scope = scope.where(city: params[:city]) if params[:city].present?
 
     # Date-window filter, interpreted in the request's timezone (else UTC) so
     # "events on the 16th" means the 16th where the viewer/group is.
@@ -198,6 +207,12 @@ class Api::V1::EventsController < Api::BaseController
     options = personalization_options
     options[:include_participants] = false if params[:include_participants].to_s == "false"
     options[:current_participant] = @event.participants.active.find_by(user_id: current_user.id) if current_user
+    policy = EventPolicy.new(current_user, @event)
+    options[:group_pass_required] = policy.group_pass_required?
+    options[:group_pass_allows_join] = policy.group_pass_allows_join?
+    if current_user && (@event.group.group_ticket_event_id.present? || @event.group.can_join_event == "ticket")
+      options[:current_group_passes] = policy.group_passes.map(&:ticket).uniq(&:id)
+    end
     options[:reveal_image_note] = reveal_image_note?(options[:current_participant])
     options
   end
@@ -239,13 +254,6 @@ class Api::V1::EventsController < Api::BaseController
     return if current_user.memberships.exists?(group_id: event.group_id, role: %w[manager owner])
 
     EventSubmittedMailJob.perform_later(event_id: event.id)
-  end
-
-  # Email every attending participant that the event was cancelled (with an .ics
-  # calendar cancellation). The walk over participants happens in the job, not
-  # here, so cancelling a large event costs this request a single enqueue.
-  def notify_attendees_of_cancellation
-    EventAttendeeMailJob.perform_later(event_id: @event.id, mailer_action: "cancelled")
   end
 
   # Email attendees an updated invite (bumped SEQUENCE) so their calendars update.
@@ -293,7 +301,7 @@ class Api::V1::EventsController < Api::BaseController
 
   def event_params
     params.require(:event).permit(:title, :content, :notes, :image_url, :image_note, :pinned,
-      :start_time, :end_time, :timezone,
+      :start_time, :end_time, :timezone, :city,
       :status, :visibility, :group_id, :place_id, :venue_id, :track_id, :meeting_url,
       :external_url, :max_participant, :require_approval, :category, :kind,
       tags: [], requirement_tags: [])
@@ -366,6 +374,16 @@ class Api::V1::EventsController < Api::BaseController
   # Money always lands in the event owner's account, so a card payment method
   # may only name one of the owner's keys — same rule TicketsController
   # enforces on the standalone ticket endpoints.
+  def nested_wechat_organizer_error(event, payment_methods)
+    return unless Array(payment_methods).any? { |pm| (pm["chain"] || pm[:chain]) == "wechat" }
+
+    group_role = ->(user_id) { event.group.memberships.exists?(user_id: user_id, role: %w[manager owner]) }
+    return "only a group manager or owner may set up a WeChat-paid ticket" unless group_role.call(current_user.id)
+    return "the event owner must be a group manager or owner for a WeChat-paid ticket" unless event.owner_id.present? && group_role.call(event.owner_id)
+
+    nil
+  end
+
   def reject_foreign_stripe_settings!(event, payment_methods)
     ids = Array(payment_methods).filter_map { |pm| pm[:stripe_setting_id].presence }
     return if ids.empty?
@@ -389,6 +407,12 @@ class Api::V1::EventsController < Api::BaseController
           :receiver_address, :price, :protocol, :stripe_setting_id, chains: []]).to_h
       permitted["group_id"] = group_id if permitted["group_id"].blank?
       reject_foreign_stripe_settings!(event, permitted["payment_methods_attributes"])
+      # Same two refusals as TicketsController#wechat_organizer_rejected?. That
+      # method reads params[:ticket] and renders, so it cannot run against this
+      # array inside the event transaction. Raising rolls the event back.
+      if (message = nested_wechat_organizer_error(event, permitted["payment_methods_attributes"]))
+        raise InvalidChild, message
+      end
       event.tickets.create!(permitted)
     end
   end
@@ -409,10 +433,11 @@ class Api::V1::EventsController < Api::BaseController
   # the event was created.
   def normalize_times!(attrs, group:, current_tz: nil)
     tzid = attrs[:timezone].presence || current_tz.presence || group&.timezone.presence
-    zone = tzid && ActiveSupport::TimeZone[tzid]
+    tzid = "Asia/Hong_Kong" if tzid == "Hongkong"
+    zone = Time.find_zone(tzid)
     return unless zone
 
-    attrs[:timezone] = zone.name if attrs[:timezone].blank?
+    attrs[:timezone] = zone.name if attrs[:timezone].blank? || attrs[:timezone] == "Hongkong"
 
     %i[start_time end_time].each do |key|
       next if attrs[key].blank?

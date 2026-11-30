@@ -13,13 +13,16 @@ class EventPolicy < ApplicationPolicy
   end
 
   # Whether the current user may join (become a participant in) this event.
-  # Gated by the group's can_join_event (manager|member|everyone, default
+  # Gated by the group's can_join_event (manager|member|ticket|everyone, default
   # everyone) — unless the event itself is marked open_registration, which
   # bypasses that restriction so a member-only group can still run one event
   # open to everyone.
   def join?
+    return false if record.cancellation_started?
+
     return true if owner?(record) || group_admin?(record.group)
     return true if record.visibility == "open_registration"
+    return group_pass_allows_join? if record.group.can_join_event == "ticket"
 
     case record.group.can_join_event
     when "member" then group_member?(record.group)
@@ -28,12 +31,31 @@ class EventPolicy < ApplicationPolicy
     end
   end
 
+  def group_pass_required?
+    record.group.can_join_event == "ticket" &&
+      record.visibility != "open_registration" && !record.group_ticket_event?
+  end
+
+  def group_passes
+    return [] unless user
+
+    @group_passes ||= TicketItem.active_group_passes(user.id, record.group_id).to_a
+  end
+
+  def group_pass_allows_join?
+    return true unless group_pass_required?
+    return true if owner?(record) || group_admin?(record.group)
+
+    group_passes.any? { |pass| pass.check_permission(record) }
+  end
+
   # Mirrors the frontend's canPublishEvent logic (seastar-app src/utils/index.ts) —
   # the group's can_publish_event setting, not bare membership, decides who may
   # create an event. Previously this only checked group_member?, so a group set
   # to "everyone" silently 403'd any non-member who the UI told could publish.
   def create?
     case record.group.can_publish_event
+    when "ticket" then group_admin?(record.group) || group_passes.any? { |pass| pass.check_permission(record) }
     when "everyone" then true
     when "member" then group_member?(record.group)
     else group_admin?(record.group) # "manager" or unset
