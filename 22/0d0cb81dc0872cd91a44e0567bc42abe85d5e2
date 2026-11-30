@@ -1,0 +1,19 @@
+app/controllers/api/v1/tickets_controller.rb
+  s_a4066d71f584a5::t_75a56bdf7f5778 528-530
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "220d0cb81dc0872cd91a44e0567bc42abe85d5e2",
+  "prompts": {},
+  "sessions": {
+    "s_a4066d71f584a5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20931-091c-72e3-a378-56e730c09435",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "jiangplus <jiang.plus.times@gmail.com>"
+    }
+  }
+}
