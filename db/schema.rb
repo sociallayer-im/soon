@@ -714,6 +714,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_090000) do
     t.index ["sender_id"], name: "index_group_invites_on_sender_id"
   end
 
+  create_table "group_pass_invitation_deliveries", primary_key: "delivery_key", id: :string, force: :cascade do |t|
+    t.datetime "created_at", null: false
+  end
+
   create_table "groups", id: :string, force: :cascade do |t|
     t.boolean "active", default: true
     t.string "banner_image_url"
