@@ -1,0 +1,225 @@
+app/models/community_project_comment.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-5
+app/controllers/api/v1/tickets_controller.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 21-28,74,82-94,96-98,118-120,122,151,154,157-159,176,182-186,188,191,195-196,233-234,297,308-311,320,352-353,360,365,378,466-474,478-481,483-521,525-535,691-707,718-726
+  s_a4066d71f584a5::t_dc810896bd34e1 727
+app/models/participant.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 13,20-24,37,47-50,52,61-70,81-82
+app/blueprints/report_blueprint.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-4
+app/blueprints/participant_blueprint.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 8-17
+app/models/group.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 18-20,125
+test/controllers/api/v1/community_projects_controller_test.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-55
+db/migrate/20261020160000_add_706_mini_api.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-85
+test/controllers/api/v1/participants_controller_test.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 4-25,362,397-400,403,437-443,727,730-732,734-757,759-773,776,780-804,806-824,826-834
+app/controllers/api/v1/community_projects_controller.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-161
+test/jobs/stripe_webhook_job_test.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 64
+app/models/user.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 36-39,58-59,76-78,93
+app/views/group_mailer/group_pass_invite.html.erb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-11
+ginger.surf.yml
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-82
+db/migrate/20261126090000_add_multiple_tracks_and_links_to_hackathon_projects.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-25
+app/policies/group_invite_policy.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 22
+app/views/group_mailer/group_pass_invite.text.erb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-11
+app/controllers/api/v1/follows_controller.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-153
+app/controllers/api/v1/discover_controller.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 23,60
+app/models/review.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-11
+test/controllers/api/v1/group_invites_controller_test.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 32,41,59-77,132-141,146-170
+app/controllers/api/v1/auth_controller.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 139-140,143-148,220,312-330,333-368,384-385,389,392,404,450,452,465
+app/services/wechat_mini_session.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-25
+test/models/oauth_application_test.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 15,17,24
+app/blueprints/event_blueprint.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 11-24,45-51,69,78-83
+app/controllers/api/v1/comments_controller.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 4,12,50-52
+app/services/ticketing/payment_closure.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-63
+test/controllers/api/v1/wechat_web_test.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-80
+app/models/hackathon.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 88
+test/controllers/api/v1/oauth_controller_test.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 95-112,141-158
+  s_a4066d71f584a5::t_fff2f828a0dd70 159
+app/controllers/api/v1/oauth_controller.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 90-100
+app/blueprints/user_blueprint.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 11-41,47-48,53-64,72
+app/models/community_project.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-37
+test/controllers/api/v1/phone_auth_test.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 223-255
+app/controllers/api/v1/recurring_controller.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 2-3,33-34,77,82-88,133,135-139,149-150,160,162-167
+app/controllers/api/v1/events_controller.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 21,72-91,99-101,109,161-162,186,210-215,304,377-386,410-415,436-437,440
+app/controllers/api/v1/groups_controller.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 2,22-32,45-46,54-55,91-92,103-104,112-121,133-139,151-154,157,164,166-169
+app/controllers/api/v1/blocks_controller.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-29
+app/controllers/api/v1/users_controller.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 2,4-5,32-33,38-52,129-134,136-137,139-142
+db/migrate/20261020180000_add_resource_links_to_campaigns.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-5
+test/controllers/api/v1/events_controller_test.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 873-899,1001-1018
+  s_a4066d71f584a5::t_4346bd174d9874 1019-1020
+test/mailers/event_mailer_test.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 33,39,65
+app/controllers/api/v1/memberships_controller.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 14-34,45-47,101-106
+app/blueprints/follow_blueprint.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-4
+Procfile.dev
+  s_a4066d71f584a5::t_72e47c0f9180a2 3
+app/mailers/application_mailer.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 13-14,22-32
+app/services/wechat_pay_gateway.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 116
+app/blueprints/block_blueprint.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-4
+app/controllers/api/v1/hackathon_projects_controller.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 18,46,57-59,212-219
+app/controllers/api/v1/platform_admins_controller.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-39
+app/models/community_project_member.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-5
+app/models/oauth_application.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 49-50,53-55,115
+app/models/report.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-9
+app/policies/ticket_item_policy.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 2-4,12-14
+db/migrate/20261112090000_add_wechat_web_openid_to_users.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-6
+app/mailers/group_mailer.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 7,11-16
+  s_a4066d71f584a5::t_b27dd6fae2e28b 17-18
+app/jobs/ticketing_sweeper_job.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 9-23,32-44,65,106-107
+test/mailers/group_mailer_test.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 17-30
+app/services/stripe_gateway.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 116-121
+app/models/event.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 18,35-75,81-101,149-182
+  s_a4066d71f584a5::t_05ea4cfb92031a 183
+app/views/layouts/mailer.html.erb
+  s_a4066d71f584a5::t_72e47c0f9180a2 16-20
+app/models/ticket.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 14-18,39,48,67-71
+  s_a4066d71f584a5::t_f172bf03f07213 72-73
+app/jobs/stripe_webhook_job.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 36
+app/models/ticket_item.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 79-83,89-93,96-97,104-105,111-125,141-167,180-187,206-208,273-274,278-280
+db/migrate/20261130090000_add_inventory_reserved_to_ticket_items.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-5
+app/controllers/api/v1/reports_controller.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-36
+app/models/group_invite.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 19-30,48-62,65
+test/jobs/ticketing_sweeper_job_test.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 23-74,135-152
+  s_a4066d71f584a5::t_b179dd349f30a9 153
+app/controllers/api/v1/oauth_applications_controller.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 4,37-43
+test/controllers/api/v1/users_controller_test.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 267,270-272
+app/models/hackathon_project.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 16-18,30-31,53-54,100-115,117-127
+test/controllers/api/v1/oauth_applications_controller_test.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 85,89-98
+app/blueprints/campaign_blueprint.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-13
+Dockerfile
+  s_a4066d71f584a5::t_72e47c0f9180a2 19
+app/blueprints/group_blueprint.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 5-7,31,35-55,63-65
+db/migrate/20261124090000_create_community_projects.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-38
+app/controllers/api/v1/reviews_controller.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-53
+app/controllers/api/v1/hackathons_controller.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 51,63-65,149,151
+app/models/campaign.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-48
+app/blueprints/review_blueprint.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-4
+app/jobs/wechat_pay_webhook_job.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 41
+config/database.yml
+  s_a4066d71f584a5::t_72e47c0f9180a2 34
+test/controllers/api/v1/hackathons_controller_test.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 272-322
+app/controllers/api/v1/group_invites_controller.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 19-20,22-28,52-60,67,74,82-88,90-94,106-110,139-141,157-163,170-184,198-214,223,233,241-252
+app/models/block.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-12
+app/models/follow.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-31
+db/migrate/20261125090000_add_waitlisted_at_to_participants.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-10
+test/controllers/api/v1/group_pass_registration_test.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-182
+app/models/inbox_notice.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-72
+app/models/comment.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 8
+app/controllers/api/v1/participants_controller.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 9,22-58,64-66,68-78,82-98,100-102,104-130,160-162,171-173,175-189,191-199,201-213,230-251,253,260-263,275,278-279,294-299,301-318,328-339,352-353,384-389,394,398,404-431
+  s_a4066d71f584a5::t_e0b4531a41d3e8 432
+test/controllers/api/v1/mini706_test.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-606
+app/controllers/api/v1/campaigns_controller.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-105
+app/blueprints/hackathon_project_blueprint.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 7,18-19
+config/routes.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 46,109-111,119,122-143,156-169,389
+app/controllers/concerns/data_whitelist.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 1-16
+app/models/venue.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 27-32
+test/controllers/api/v1/memberships_controller_test.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 4-30
+app/policies/event_policy.rb
+  s_a4066d71f584a5::t_72e47c0f9180a2 16,21-22,25,34-51,58
+db/schema.rb
+  s_a4066d71f584a5::t_c4f9cd368990b1 13,143-168,215,236-276,342,377,533-543,729-731,773,806,815,825,828,833,1056,1060,1062,1234,1261-1288,1440,1600,1603,1611,1614,1731-1734,1747-1752,1768,1825-1828
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b6ebbc23401c88215d64328e2b6d39f3df3ab782",
+  "prompts": {},
+  "sessions": {
+    "s_a4066d71f584a5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20931-091c-72e3-a378-56e730c09435",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "jiangplus <jiang.plus.times@gmail.com>"
+    }
+  }
+}
