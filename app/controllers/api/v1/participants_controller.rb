@@ -58,6 +58,24 @@ class Api::V1::ParticipantsController < Api::BaseController
     render json: registration_payload(participant, detail: true)
   end
 
+  # GET /api/v1/registrations — the signed-in user's registrations.
+  def mine
+    scope = current_user.participants.where.not(status: "cancelled")
+                         .includes(event: [ :group, :place, :venue, :owner, :track, { tickets: :payment_methods } ])
+                         .order(Arel.sql("registered_at DESC NULLS LAST"), id: :desc)
+    limit = params.fetch(:limit, PAGY_DEFAULT_LIMIT).to_i
+    limit = PAGY_DEFAULT_LIMIT if limit <= 0
+    pagy = Pagy::Offset.new(count: scope.count, page: params.fetch(:page, 1).to_i, limit: [ limit, PAGY_MAX_LIMIT ].min)
+    data = pagy.records(scope).map { |participant| registration_payload(participant) }
+    render json: { data: data, meta: pagy_metadata(pagy) }
+  end
+
+  # GET /api/v1/registrations/:id
+  def registration
+    participant = current_user.participants.includes(event: [ :group, :place, :venue, :owner, :track, { tickets: :payment_methods } ]).find(params[:id])
+    render json: registration_payload(participant, detail: true)
+  end
+
   # POST /api/v1/events/:event_id/participants
   def create
     authorize @event, :join?

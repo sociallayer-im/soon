@@ -111,6 +111,9 @@ Rails.application.routes.draw do
       get "registrations/:id", to: "participants#registration"
 
       # Resources
+      get "registrations", to: "participants#mine"
+      get "registrations/:id", to: "participants#registration"
+
       resources :users, only: %i[show update] do
         member do
           get :groups
