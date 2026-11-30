@@ -87,6 +87,10 @@ class Api::V1::OauthController < Api::BaseController
 
     validated_authorize_request!(app)
     scopes = requested_scopes
+    if params[:decision] == "trusted" && !app.trusted?
+      raise OauthError.new("consent_required", "This application requires consent", :forbidden)
+    end
+
     # The phone scope is a claim about a number the account actually has. Issuing
     # the code anyway sends the client a userinfo with no phone_number, and the
     # client can only fail after the redirect. The consent screen sends the user

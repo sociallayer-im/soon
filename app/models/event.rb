@@ -15,7 +15,7 @@ class Event < ApplicationRecord
 
   accepts_nested_attributes_for :coupons, allow_destroy: true
 
-  STATUSES = %w(draft pending published archived closed cancelled).freeze
+  STATUSES = %w(draft pending published archived closed cancelling cancelled).freeze
   # normal            — default; publicly listed, joining follows the group's
   #                      can_join_event setting like any other event.
   # open_registration — publicly listed like normal, but bypasses the group's
@@ -32,6 +32,47 @@ class Event < ApplicationRecord
   validates :start_time, presence: true
   validates :end_time, presence: true
   validates :status, inclusion: { in: STATUSES }, allow_nil: true
+  validates :max_participant, numericality: { only_integer: true, greater_than_or_equal_to: 0 },
+            allow_nil: true, if: :will_save_change_to_max_participant?
+
+  # Single policy point for a future per-event waitlist setting.
+  def waitlist_enabled?
+    tickets.loaded? ? tickets.empty? : !tickets.exists?
+  end
+
+  def registration_closed?
+    %w[closed cancelling cancelled archived].include?(status) || (end_time.present? && end_time <= Time.current)
+  end
+
+  def participant_capacity_error
+    count = participant_count.to_i
+    return "event is full" if max_participant && count >= max_participant
+    return "exceed venue capacity" if venue&.capacity.to_i > 0 && count >= venue.capacity
+
+    nil
+  end
+
+  # Call while holding the event row lock. The same lock serializes seat
+  # assignment, withdrawal and ticket creation for ordinary RSVPs.
+  def promote_waitlist!(initiator:)
+    return unless waitlist_enabled? && !registration_closed?
+
+    queue = participants.where(status: "waitlisted").order(:waitlisted_at, :id)
+    pass_required = EventPolicy.new(nil, self).group_pass_required?
+    until participant_capacity_error
+      participant = if pass_required
+        queue.includes(:user).find { |entry| EventPolicy.new(entry.user, self).group_pass_allows_join? }
+      else
+        queue.first
+      end
+      break unless participant
+
+      participant.event = self
+      participant.transition!(:attending)
+      participant.notify_registration!(initiator: initiator)
+      EventMailer.participant_approved(participant_id: participant.id).deliver_later
+    end
+  end
 
   # Whether this is the group's membership-ticket event. Derived solely from
   # groups.group_ticket_event_id — the single source of truth. `kind` means the
@@ -104,6 +145,41 @@ class Event < ApplicationRecord
   # Wall-clock start/end in the event's own zone (for emails, .ics, display).
   def local_start = start_time&.in_time_zone(event_timezone)
   def local_end   = end_time&.in_time_zone(event_timezone)
+
+  def cancellation_started?
+    %w[cancelling cancelled].include?(status)
+  end
+
+  def cancel_by!(actor)
+    with_lock do
+      next false if cancelled?
+
+      unless status == "cancelling"
+        update!(status: "cancelling")
+        Activity.create!(item: self, initiator: actor, action: "event/cancellation_requested")
+        ActiveRecord.after_all_transactions_commit do
+          TicketingSweeperJob.perform_later(event_id: id) if reload.status == "cancelling"
+        end
+      end
+      finish_cancellation!(actor)
+    end
+  end
+
+  def finish_cancellation!(actor = nil)
+    with_lock do
+      next false unless status == "cancelling"
+      next false if ticket_items.where(status: %w[pending succeeded partially_refunded disputed]).where("amount > 0").exists?
+
+      actor ||= Activity.where(item: self, action: "event/cancellation_requested").order(created_at: :desc).first!.initiator
+      update!(status: "cancelled")
+      Activity.create!(item: self, initiator: actor, action: "event/cancellation_recorded")
+      ActiveRecord.after_all_transactions_commit do
+        InboxNotice.event_cancelled(self, initiator: actor)
+        EventAttendeeMailJob.perform_later(event_id: id, mailer_action: "cancelled")
+      end
+      true
+    end
+  end
 
   def cancelled? = status == "cancelled"
 

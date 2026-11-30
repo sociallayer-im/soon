@@ -18,8 +18,14 @@ class Api::V1::TicketsController < Api::BaseController
     authorize @event, :update?
     return if stripe_setting_rejected?(@event)
     return if wechat_organizer_rejected?(@event)
-    ticket = @event.tickets.new(ticket_params)
-    if ticket.save
+    ticket = @event.with_lock do
+      if @event.participants.where(status: "waitlisted").exists?
+        return render_error("resolve the waitlist before adding tickets")
+      end
+
+      @event.tickets.create(ticket_params)
+    end
+    if ticket.persisted?
       render json: TicketBlueprint.render(ticket, view: :extended), status: :created
     else
       render_error(ticket.errors.full_messages.join(", "))
@@ -65,7 +71,7 @@ class Api::V1::TicketsController < Api::BaseController
 
   # GET /api/v1/tickets/list_group_ticket_types?group_id=
   def list_group_ticket_types
-    group = Group.find_by(nickname: params[:group_id]) || Group.find_by(id: params[:group_id])
+    group = Group.find_by(id: params[:group_id]) || Group.find_by(name: params[:group_id]) || Group.find_by(nickname: params[:group_id])
     return render_not_found unless group
 
     render json: TicketBlueprint.render(group.tickets)
@@ -73,10 +79,23 @@ class Api::V1::TicketsController < Api::BaseController
 
   # POST /api/v1/tickets/:event_id/:ticket_id/rsvp   (event_id = params[:event_id], ticket_id = params[:ticket_id])
   def rsvp
-    return render_error("event closed") if @event.status == "closed"
+    if @ticket&.ticket_type == "group"
+      current_user.with_lock { @event.with_lock { create_rsvp } }
+    else
+      @event.with_lock { create_rsvp }
+    end
+  end
+
+  def create_rsvp
+    unless EventPolicy.new(current_user, @event).group_pass_allows_join?
+      return render_error("a group pass valid for this event is required", status: :forbidden)
+    end
+
+    return render_error("event closed") if %w[closed cancelling cancelled].include?(@event.status)
     return render_error("event ended") if Rails.env.production? && @event.end_time && @event.end_time + 1.hour < Time.current
-    if @event.venue&.capacity.to_i > 0 && @event.participant_count.to_i >= @event.venue.capacity
-      return render_error("exceed venue capacity")
+    participant = Participant.find_by(event: @event, user: current_user)
+    if !participant&.seated? && (error = @event.participant_capacity_error)
+      return render_error(error)
     end
     return render_not_found unless @ticket
     return render_error("ticket is not on sale") unless @ticket.status == "normal"
@@ -100,6 +119,7 @@ class Api::V1::TicketsController < Api::BaseController
       return render_error("you already have a paid order for this ticket")
     end
     return render_error("run out of ticket") unless @ticket.reserve!
+    inventory_reserved = !@ticket.quantity.nil?
 
     # Buying a ticket does not skip the door: an event that requires approval,
     # carries an application form, or sells a need_approval ticket puts the
@@ -114,7 +134,6 @@ class Api::V1::TicketsController < Api::BaseController
     # A withdrawn (soft-deleted) participant is reused rather than re-inserted
     # — (user_id, event_id) is unique — and registered_at is re-stamped since
     # they signed up again.
-    participant = Participant.find_by(event: @event, user: current_user)
     was_seated = participant&.seated?
     if participant.nil?
       participant = @event.participants.new(user: current_user, status: new_status, registered_at: Time.current, message: params[:message])
@@ -129,16 +148,15 @@ class Api::V1::TicketsController < Api::BaseController
         TicketItem.new(ticket_type: @ticket.ticket_type, status: "succeeded", user: current_user, ticket: @ticket, event: @event, participant: participant, amount: 0, original_price: 0, payment_provider: "free", paid_at: Time.current)
       end
     if performed? # an inline error was already rendered by build_paid_ticket_item
-      @ticket.release!
+      @ticket.release! if inventory_reserved
       return
     end
+    ticket_item.inventory_reserved = inventory_reserved
     ticket_item.group_id = @ticket.group_id if ticket_item.ticket_type == "group"
 
-    # Everything that must succeed-or-fail together lives in one transaction:
-    # a rollback undoes the participant, the count bump, and the coupon usage.
-    # The ticket reservation is committed separately (reserve!), so it is the
-    # only thing we must hand back on failure.
-    ActiveRecord::Base.transaction do
+    # Use a savepoint inside the event lock so handled validation errors
+    # roll back the order and participant before releasing the reservation.
+    ActiveRecord::Base.transaction(requires_new: true) do
       participant.save!
       # Only a seated participant counts, and only once — buying a second
       # ticket for an event you already attend must not count twice, and a
@@ -155,6 +173,7 @@ class Api::V1::TicketsController < Api::BaseController
       # still awaiting payment needs the explicit call.
       if ticket_item.status == "succeeded"
         ticket_item.confirm_payment!
+        participant.reload
       else
         participant.refresh_payment_status!
       end
@@ -166,12 +185,14 @@ class Api::V1::TicketsController < Api::BaseController
       ticket_item: TicketItemBlueprint.render_as_hash(ticket_item)
     }
   rescue CouponUnavailable
-    @ticket.release!
+    @ticket.release! if inventory_reserved
     render_error("coupon is not available")
   rescue ActiveRecord::RecordInvalid => e
-    @ticket.release!
+    @ticket.release! if inventory_reserved
     render_error(e.record.errors.full_messages.join(", "))
   end
+
+  private :create_rsvp
 
   # POST /api/v1/tickets/verify_payment
   def verify_payment
@@ -209,6 +230,8 @@ class Api::V1::TicketsController < Api::BaseController
 
     ticket_item.cancel(actor: current_user)
     render json: { ticket_item: TicketItemBlueprint.render_as_hash(ticket_item) }
+  rescue TicketItem::PaymentStillOpen => e
+    render_error(e.message)
   end
 
   # POST /api/v1/tickets/set_payment_status  (webhook-style, shared-secret auth)
@@ -271,7 +294,7 @@ class Api::V1::TicketsController < Api::BaseController
     stale = false
     ticket_item.with_lock do
       # Re-check under the lock — the pre-lock check can go stale.
-      if ticket_item.status != "pending"
+      if ticket_item.status != "pending" || ticket_item.event.cancellation_started?
         stale = true
         next
       end
@@ -282,6 +305,10 @@ class Api::V1::TicketsController < Api::BaseController
           checkout = existing
           next
         end
+        unless existing&.status == "expired"
+          stale = true
+          next
+        end
       end
 
       session = StripeGateway.create_checkout_session(setting, ticket_item)
@@ -290,7 +317,7 @@ class Api::V1::TicketsController < Api::BaseController
       ticket_item.update!(provider_ref: session.id, reserved_until: Time.zone.at(session.expires_at) + 2.minutes)
       checkout = session
     end
-    return render_error("ticket_item is not pending") if stale
+    return render_error("ticket_item is no longer payable") if stale
 
     render json: { result: "ok", checkout_url: checkout.url, session_id: checkout.id }
   rescue Stripe::StripeError => e
@@ -330,7 +357,7 @@ class Api::V1::TicketsController < Api::BaseController
     prepay_id = nil
     stale = false
     ticket_item.with_lock do
-      if ticket_item.status != "pending"
+      if ticket_item.status != "pending" || ticket_item.event.cancellation_started?
         stale = true
         next
       end
@@ -348,7 +375,7 @@ class Api::V1::TicketsController < Api::BaseController
       ticket_item.update!(provider_ref: prepay_id,
         reserved_until: WechatPayGateway::ORDER_TTL.from_now + 2.minutes)
     end
-    return render_error("ticket_item is not pending") if stale
+    return render_error("ticket_item is no longer payable") if stale
 
     render json: { result: "ok", pay_params: WechatPayGateway.pay_params(setting, prepay_id) }
   rescue WechatPayGateway::Error => e
@@ -436,50 +463,76 @@ class Api::V1::TicketsController < Api::BaseController
   # GroupInvite (ticket_id set) that auto-accepts — see
   # GroupInvite#auto_accept_ticket_invites_for — the moment that email is
   # verified via signup/bind/trusted_signin.
-  def add_group_ticket_item
-    group = Group.find_by(nickname: params[:group_id]) || Group.find_by(id: params[:group_id])
+  def invite_group_passes
+    return render_error("select at least one group pass") unless params.key?(:ticket_ids)
+
+    add_group_ticket_item(send_invite_email: true)
+  end
+
+  def add_group_ticket_item(send_invite_email: false)
+    group_key = params[:group_id]
+    group = Group.find_by(id: group_key) || Group.find_by(name: group_key) || Group.find_by(nickname: group_key)
     return render_not_found unless group
     authorize group, :manage?, policy_class: GroupPolicy
 
-    email = params[:email].to_s.downcase
-    ticket = Ticket.find_by(content: params[:title].to_s.strip, group_id: group.id)
-    return render_error("ticket type not found") unless ticket
+    email = params[:email].to_s.strip.downcase
+    unless email.match?(URI::MailTo::EMAIL_REGEXP) && email.split("@").last.include?(".")
+      return render_error("invalid email address")
+    end
 
-    user = User.find_by(email: email)
-    if user
-      ticket_item = TicketItem.create_with(status: "succeeded", user_id: user.id, paid_at: Time.current).find_or_create_by(
-        event_id: group.group_ticket_event_id, ticket_id: ticket.id,
-        selector_type: "email", selector_address: email, ticket_type: "group",
-        group_id: group.id, auth_type: "invite"
-      )
-      if ticket_item.previously_new_record?
-        ticket_item.record_activity!("ticket_granted", source: "api", actor: current_user,
-          reason: "granted to #{email}")
-      elsif ticket_item.status != "succeeded"
-        # Was `update(status: "succeeded")` — a direct write that skipped the
-        # transition table, its paid-order guard and (once this existed) the
-        # audit row. It is the only place that ever bypassed transition!, so a
-        # grant to an expired or cancelled order silently resurrected it: the
-        # seat and coupon had already been handed back, and now two people
-        # hold one unit.
-        begin
-          ticket_item.update!(user_id: user.id)
-          ticket_item.transition!(:succeeded, source: "api", actor: current_user,
-            action: "ticket_granted", reason: "granted to #{email}", paid_at: Time.current)
-        rescue TicketItem::InvalidTransition
-          # Terminal orders stay terminal. Granting again means issuing a new
-          # order, which is a decision for whoever is granting.
-          return render_error("this email already has a #{ticket_item.status} order for that ticket — it cannot be reopened")
+    user = User.find_by("LOWER(email) = ?", email)
+    grant = proc do
+      group.with_lock do
+        scope = group.tickets.where(event_id: group.group_ticket_event_id, ticket_type: "group")
+        tickets = if params.key?(:ticket_ids)
+          ids = params[:ticket_ids]
+          unless ids.is_a?(Array) && ids.size.between?(1, 50) && ids.all? { |id| id.is_a?(String) && id.present? }
+            return render_error("select between 1 and 50 group passes")
+          end
+          matches = scope.where(id: ids.uniq).index_by { |ticket| ticket.id.to_s }
+          return render_error("one or more passes do not belong to this group's ticket event") unless ids.all? { |id| matches.key?(id) }
+
+          ids.uniq.map { |id| matches.fetch(id) }
+        else
+          legacy_ticket = scope.find_by(content: params[:title].to_s.strip)
+          return render_error("ticket type not found") unless legacy_ticket
+
+          [ legacy_ticket ]
+        end
+
+        if user
+          grants = tickets.map { |ticket| grant_group_pass!(group, ticket, email, user) }
+          membership = group.memberships.find_by(user: user)
+          if membership
+            membership.update!(active: true, expires_at: nil)
+          else
+            group.add_member(user.id, "member")
+          end
+          grants
+        else
+          tickets.map do |ticket|
+            GroupInvite.pending_for_email(email).find_or_create_by!(
+              group: group, ticket: ticket, receiver_address_type: "email", receiver_address: email, status: "sending"
+            ) do |record|
+              record.role = "member"
+              record.sender = current_user
+            end
+            { ticket_id: ticket.id.to_s, status: "pending_signup" }
+          end
         end
       end
-      group.add_member(user.id, "member")
-    else
-      GroupInvite.find_or_create_by!(
-        group: group, ticket_id: ticket.id,
-        receiver_address_type: "email", receiver_address: email, status: "sending"
-      ) { |invite| invite.role = "member" }
     end
-    render json: { result: "ok" }
+    results = user ? user.with_lock(&grant) : grant.call
+
+    if send_invite_email
+      GroupMailer.group_pass_invite(
+        group_id: group.id, recipient: email, ticket_ids: results.pluck(:ticket_id), message: params[:message].to_s
+      ).deliver_later
+    end
+
+    render json: { result: "ok", grants: results }
+  rescue TicketItem::InvalidTransition, ActiveRecord::RecordInvalid => e
+    render_error(e.message)
   end
 
   # POST /api/v1/tickets/set_coupon
@@ -634,6 +687,23 @@ class Api::V1::TicketsController < Api::BaseController
   end
 
   private
+
+  def grant_group_pass!(group, ticket, email, user)
+    held = TicketItem.active_group_passes(user.id, group.id).exists?(ticket_id: ticket.id)
+    return { ticket_id: ticket.id.to_s, status: "already_held" } if held
+
+    item = TicketItem.create_with(status: "succeeded", user: user, paid_at: Time.current).find_or_create_by!(
+      event: ticket.event, ticket: ticket, selector_type: "email", selector_address: email,
+      ticket_type: "group", group: group, auth_type: "invite"
+    )
+    if item.previously_new_record?
+      item.record_activity!("ticket_granted", source: "api", actor: current_user)
+    else
+      item.transition!(:succeeded, source: "api", actor: current_user, action: "ticket_granted",
+        user: user, paid_at: Time.current)
+    end
+    { ticket_id: ticket.id.to_s, status: "granted" }
+  end
 
   def set_event
     @event = Event.find(params[:event_id])

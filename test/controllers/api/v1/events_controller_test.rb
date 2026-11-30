@@ -870,6 +870,33 @@ class Api::V1::EventsControllerTest < ActionDispatch::IntegrationTest
     assert Event.exists?(event.id), "event row must survive a cancel"
     assert_equal "cancelled", event.reload.status
     assert Participant.exists?(participant.id), "participants must not be cascade-deleted"
+    assert Activity.exists?(item: event, initiator: owner, action: "event/cancellation_recorded")
+  end
+
+  test "ordinary edits cannot cancel an event and payments delay final cancellation" do
+    owner = create_user
+    buyer = create_user
+    event = create_event(group: create_group(owner: owner), owner: owner, status: "published")
+    header = auth_headers(owner)
+    path = "/api/v1/events/#{event.id}"
+    patch path, params: { event: { status: "cancelled" } }, headers: header
+    assert_response :unprocessable_entity
+    assert_equal "published", event.reload.status
+
+    ticket = create_ticket(event: event, quantity: 5)
+    method = create_payment_method(item: ticket, chain: "stripe", price: 1000)
+    post "#{path}/tickets/#{ticket.id}/rsvp", params: { payment_method_id: method.id }, headers: auth_headers(buyer)
+    assert_response :success
+    item = TicketItem.find(json_response["ticket_item"]["id"])
+    delete path, headers: header
+    assert_response :accepted
+    assert_equal "cancelling", event.reload.status
+
+    item.confirm_payment!(txhash: "pi_paid", source: "webhook")
+    assert_equal "succeeded", item.reload.status
+    assert Activity.exists?(item: event, action: "event/late_payment_requires_refund")
+    assert_not event.finish_cancellation!
+    assert_equal "cancelling", event.reload.status
   end
 
   test "create rejects an invalid status" do
@@ -969,6 +996,26 @@ class Api::V1::EventsControllerTest < ActionDispatch::IntegrationTest
                start_time: start_at + 3.hours, end_time: start_at + 4.hours }
     }, headers: auth_headers(owner)
     assert_response :created
+  end
+
+  test "create accepts the legacy Hongkong timezone and checks local venue hours" do
+    owner = create_user
+    group = create_group(owner: owner)
+    venue = create_venue(group: group, owner: owner)
+    monday = Date.current.next_occurring(:monday)
+    venue.availabilities.create!(day: monday, intervals: [["09:00", "12:00"]])
+    event = { title: "Morning booking", group_id: group.id, venue_id: venue.id,
+              start_time: "#{monday}T09:30:00", end_time: "#{monday}T10:30:00" }
+
+    post "/api/v1/events", params: { event: event.merge(timezone: "Invalid/Zone") }, headers: auth_headers(owner)
+    assert_response :unprocessable_entity
+    assert_match "invalid timezone", json_response["error"]
+
+    post "/api/v1/events", params: { event: event.merge(timezone: "Hongkong") }, headers: auth_headers(owner)
+    assert_response :created
+    saved = Event.find(json_response["id"])
+    assert_equal "Asia/Hong_Kong", saved.timezone
+    assert_equal Time.utc(monday.year, monday.month, monday.day, 1, 30), saved.start_time
   end
 
   test "create rejects a booking outside the venue's configured weekly hours" do

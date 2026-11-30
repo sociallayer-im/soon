@@ -69,20 +69,26 @@ class Api::V1::EventsController < Api::BaseController
     # group_id is intentionally not updatable — moving an event into another
     # group would escape the authorization that was checked against its current
     # group. venue/track references are re-validated against the current group.
-    attrs = event_params.to_h.except("group_id")
-    gate_pinned!(attrs, @event.group)
-    gate_pending_status!(attrs, @event)
-    normalize_times!(attrs, group: @event.group, current_tz: @event.timezone)
-    @event.assign_attributes(attrs)
-    if (err = reference_error(@event))
-      return render_error(err)
-    end
-    if @event.save
-      apply_group_ticket_designation!(@event)
-      notify_attendees_of_update if calendar_relevant_change?
-      render json: EventBlueprint.render(@event)
-    else
-      render_error(@event.errors.full_messages.join(", "))
+    @event.with_lock do
+      attrs = event_params.to_h.except("group_id")
+      return render_error("use the cancellation endpoint") if %w[cancelling cancelled].include?(attrs["status"]) || (@event.cancellation_started? && attrs.key?("status"))
+      gate_pinned!(attrs, @event.group)
+      gate_pending_status!(attrs, @event)
+      normalize_times!(attrs, group: @event.group, current_tz: @event.timezone)
+      @event.assign_attributes(attrs)
+      if (err = reference_error(@event))
+        return render_error(err)
+      end
+      if @event.save
+        apply_group_ticket_designation!(@event)
+        notify_attendees_of_update if calendar_relevant_change?
+        if @event.saved_change_to_max_participant? || @event.saved_change_to_venue_id? || @event.saved_change_to_status?
+          @event.promote_waitlist!(initiator: current_user)
+        end
+        render json: EventBlueprint.render(@event)
+      else
+        render_error(@event.errors.full_messages.join(", "))
+      end
     end
   end
 
@@ -90,14 +96,9 @@ class Api::V1::EventsController < Api::BaseController
   # participant/ticket/coupon) — it flips status to cancelled and keeps the record.
   def destroy
     authorize @event
-    paid_ids = @event.participants.where(payment_status: "succeeded").select(:id)
-    if TicketItem.where(participant_id: paid_ids, status: %w[succeeded partially_refunded disputed]).where("amount > 0").exists?
-      return render_error("refund required before cancel")
-    end
+    @event.cancel_by!(current_user)
+    return render json: { status: @event.status }, status: :accepted if @event.status == "cancelling"
 
-    @event.update!(status: "cancelled")
-    InboxNotice.event_cancelled(@event, initiator: current_user)
-    notify_attendees_of_cancellation
     head :no_content
   end
 
@@ -206,6 +207,12 @@ class Api::V1::EventsController < Api::BaseController
     options = personalization_options
     options[:include_participants] = false if params[:include_participants].to_s == "false"
     options[:current_participant] = @event.participants.active.find_by(user_id: current_user.id) if current_user
+    policy = EventPolicy.new(current_user, @event)
+    options[:group_pass_required] = policy.group_pass_required?
+    options[:group_pass_allows_join] = policy.group_pass_allows_join?
+    if current_user && (@event.group.group_ticket_event_id.present? || @event.group.can_join_event == "ticket")
+      options[:current_group_passes] = policy.group_passes.map(&:ticket).uniq(&:id)
+    end
     options[:reveal_image_note] = reveal_image_note?(options[:current_participant])
     options
   end
@@ -247,13 +254,6 @@ class Api::V1::EventsController < Api::BaseController
     return if current_user.memberships.exists?(group_id: event.group_id, role: %w[manager owner])
 
     EventSubmittedMailJob.perform_later(event_id: event.id)
-  end
-
-  # Email every attending participant that the event was cancelled (with an .ics
-  # calendar cancellation). The walk over participants happens in the job, not
-  # here, so cancelling a large event costs this request a single enqueue.
-  def notify_attendees_of_cancellation
-    EventAttendeeMailJob.perform_later(event_id: @event.id, mailer_action: "cancelled")
   end
 
   # Email attendees an updated invite (bumped SEQUENCE) so their calendars update.
@@ -433,10 +433,11 @@ class Api::V1::EventsController < Api::BaseController
   # the event was created.
   def normalize_times!(attrs, group:, current_tz: nil)
     tzid = attrs[:timezone].presence || current_tz.presence || group&.timezone.presence
-    zone = tzid && ActiveSupport::TimeZone[tzid]
+    tzid = "Asia/Hong_Kong" if tzid == "Hongkong"
+    zone = Time.find_zone(tzid)
     return unless zone
 
-    attrs[:timezone] = zone.name if attrs[:timezone].blank?
+    attrs[:timezone] = zone.name if attrs[:timezone].blank? || attrs[:timezone] == "Hongkong"
 
     %i[start_time end_time].each do |key|
       next if attrs[key].blank?

@@ -37,6 +37,10 @@ class UserBlueprint < Blueprinter::Base
     end
   end
 
+  view :roster_contact do
+    field :email
+  end
+
   # Private fields, only rendered for the user viewing their own record.
   view :self do
     include_view :profile
@@ -65,7 +69,7 @@ class UserBlueprint < Blueprinter::Base
     # because binding a phone is required for WeChat accounts and only those:
     # a CN WeChat user certainly has a mobile number, an SG email user need not.
     field :wechat do |user|
-      user.wechat_openid.present? || user.wechat_unionid.present? || user.wechat_mini_openid.present?
+      user.wechat_openid.present? || user.wechat_unionid.present? || user.wechat_mini_openid.present? || user.wechat_web_openid.present?
     end
   end
 

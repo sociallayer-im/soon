@@ -42,6 +42,13 @@ class EventBlueprint < Blueprinter::Base
   association :track, blueprint: TrackRefBlueprint
 
   view :extended do
+    field :waitlist_enabled do |event|
+      event.waitlist_enabled?
+    end
+    field :registration_full do |event|
+      event.participant_capacity_error.present?
+    end
+
     field :content
     # Confirmed-attendees-only image (group QR code). The controller decides
     # who qualifies (EventsController#reveal_image_note?); absent from the
@@ -67,6 +74,12 @@ class EventBlueprint < Blueprinter::Base
     association :current_participant, blueprint: ParticipantBlueprint,
                 if: ->(_n, _o, options) { options.key?(:current_participant) } do |_event, options|
       options[:current_participant]
+    end
+    field(:group_pass_required) { |_event, options| options[:group_pass_required] }
+    field(:group_pass_allows_join) { |_event, options| options[:group_pass_allows_join] }
+    association :current_group_passes, blueprint: TicketBlueprint,
+                if: ->(_n, _o, options) { options.key?(:current_group_passes) } do |_event, options|
+      options[:current_group_passes]
     end
     association :tickets, blueprint: TicketBlueprint, view: :extended
   end

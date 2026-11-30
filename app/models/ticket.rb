@@ -11,6 +11,11 @@ class Ticket < ApplicationRecord
   validates :membership_duration_days, numericality: { greater_than: 0 },
     if: -> { ticket_type == "membership_card" }
 
+  validate :valid_group_pass_dates, if: -> {
+    ticket_type == "group" && (new_record? || will_save_change_to_start_date? ||
+      will_save_change_to_end_date? || will_save_change_to_days_allowed?)
+  }
+
   # A group/membership_card ticket's group_id is client-suppliable (ticket_params
   # permits it directly), but ticket create/update only authorizes against the
   # EVENT (owner/group_admin/co-host) — never against the group_id itself. Without
@@ -30,9 +35,8 @@ class Ticket < ApplicationRecord
   # Atomically claims one unit of quantity. Returns true if reserved (or unlimited),
   # false if sold out — never lets quantity go negative under concurrent callers.
   def reserve!
-    return true if quantity.nil?
-
     with_lock do
+      return true if quantity.nil?
       return false if quantity <= 0
       decrement!(:quantity)
     end
@@ -41,9 +45,7 @@ class Ticket < ApplicationRecord
 
   # Inverse of reserve! — releases one unit back (cancel/timeout).
   def release!
-    return if quantity.nil?
-
-    with_lock { increment!(:quantity) }
+    with_lock { increment!(:quantity) unless quantity.nil? }
   end
 
   private
@@ -60,6 +62,13 @@ class Ticket < ApplicationRecord
     return unless event&.group_ticket_event?
     self.ticket_type = "group" unless ticket_type == "membership_card"
     self.group_id = event.group_id
+  end
+
+  def valid_group_pass_dates
+    return unless start_date || end_date
+
+    errors.add(:end_date, "must be on or after the start date") unless start_date && end_date && end_date >= start_date
+    errors.add(:days_allowed, "cannot be combined with a date range") if days_allowed.present?
   end
 
   def group_matches_event_group

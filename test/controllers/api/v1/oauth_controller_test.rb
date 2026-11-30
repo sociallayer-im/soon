@@ -92,6 +92,24 @@ class Api::V1::OauthControllerTest < ActionDispatch::IntegrationTest
 
   # --- authorize (decision) -----------------------------------------------
 
+  test "automatic authorization requires a trusted application" do
+    parameters = authorize_params(decision: "trusted", state: "test-state")
+    headers = auth_headers(@user)
+
+    post "/api/v1/oauth/authorize", params: parameters, headers: headers
+    assert_response :forbidden
+    assert_equal "consent_required", json_response["error"]
+
+    @client.update!(trusted: true)
+    post "/api/v1/oauth/authorize", params: parameters, headers: headers
+    assert_response :success
+    assert json_response["code"].present?
+    assert_equal "test-state", json_response["state"]
+
+    post "/api/v1/oauth/authorize", params: parameters.merge(redirect_uri: "https://example.net/callback"), headers: headers
+    assert_response :bad_request
+  end
+
   test "authorize_decision requires a signed-in user" do
     post "/api/v1/oauth/authorize", params: authorize_params(decision: "allow")
     assert_response :unauthorized

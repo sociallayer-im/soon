@@ -4,8 +4,16 @@ class GroupMailer < ApplicationMailer
   def invite(invite_id:)
     @invite = GroupInvite.find(invite_id)
     @group  = @invite.group
-    @accept_url = "#{WEB_URL}/group/join/#{@group.name}?invite=#{@invite.id}"
+    @accept_url = "#{WEB_URL}/invite/#{@invite.id}"
     mail(to: @invite.receiver_address, subject: "You're invited to join #{@group.display_name}")
+  end
+
+  def group_pass_invite(group_id:, recipient:, ticket_ids:, message:)
+    @group = Group.find(group_id)
+    @passes = @group.tickets.where(id: ticket_ids).order(:start_date, :title)
+    @message = message
+    @group_url = "#{WEB_URL}/group/#{@group.name}"
+    mail(to: recipient, subject: "Your passes for #{@group.display_name}")
   end
 
   # A manager's broadcast to the group's members (the "email members" page).

@@ -55,6 +55,7 @@ class User < ApplicationRecord
   validates :sol,   uniqueness: true, allow_nil: true
   validates :wechat_openid,  uniqueness: true, allow_nil: true
   validates :wechat_unionid, uniqueness: true, allow_nil: true
+  validates :wechat_web_openid, uniqueness: true, allow_nil: true
   validates :wechat_mini_openid, uniqueness: true, allow_nil: true
   validate  :has_login_identity
 
@@ -89,7 +90,7 @@ class User < ApplicationRecord
   end
 
   private def has_login_identity
-    return if [ email, phone, eth, sol, wechat_openid, wechat_unionid, wechat_mini_openid ].any?(&:present?)
+    return if [ email, phone, eth, sol, wechat_openid, wechat_unionid, wechat_mini_openid, wechat_web_openid ].any?(&:present?)
 
     errors.add(:base, "must have an email, eth, sol, or wechat identity")
   end

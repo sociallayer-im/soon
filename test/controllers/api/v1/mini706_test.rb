@@ -168,7 +168,7 @@ class Api::V1::Mini706Test < ActionDispatch::IntegrationTest
       post "/api/v1/events/#{event.id}/participants", headers: auth_headers(owner)
     end
     assert_response :unprocessable_entity
-    assert_equal "paid event requires a ticket", json_response["error"]
+    assert_equal "register through an event ticket", json_response["error"]
 
     post "/api/v1/events/#{event.id}/tickets/#{ticket.id}/rsvp",
       params: { payment_method_id: pm.id }, headers: auth_headers(buyer)

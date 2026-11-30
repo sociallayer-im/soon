@@ -264,10 +264,12 @@ class Api::V1::UsersControllerTest < ActionDispatch::IntegrationTest
     assert_nil json_response["email"]
   end
 
-  test "by_email 404s for an unknown email and 422s for a blank one" do
+  test "by_email returns JSON null for an unknown email and 422 for a blank one" do
     admin = create_user(admin: true)
     get "/api/v1/users/by_email", params: { email: "nobody@test.com" }, headers: auth_headers(admin)
-    assert_response :not_found
+    assert_response :ok
+    assert_nil JSON.parse(response.body)
+    assert_includes response.headers["Cache-Control"], "no-store"
     get "/api/v1/users/by_email", params: { email: "" }, headers: auth_headers(admin)
     assert_response :unprocessable_entity
   end

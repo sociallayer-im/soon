@@ -1,0 +1,11 @@
+Your passes for <%= @group.display_name %>
+
+<% @passes.each do |pass| %>
+- <%= pass.title %>
+<% end %>
+
+<%= @message.presence %>
+
+Sign in or create an account and verify the email address that received this invitation. Your passes will be ready automatically.
+
+<%= @group_url %>
