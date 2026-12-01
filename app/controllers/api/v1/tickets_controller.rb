@@ -122,6 +122,7 @@ class Api::V1::TicketsController < Api::BaseController
       return render_error("you already have a paid order for this ticket")
     end
     return render_error("run out of ticket") unless @ticket.reserve!
+    @ticket.lock!
     inventory_reserved = !@ticket.quantity.nil?
 
     # Buying a ticket does not skip the door: an event that requires approval,
@@ -153,6 +154,16 @@ class Api::V1::TicketsController < Api::BaseController
     if performed? # an inline error was already rendered by build_paid_ticket_item
       @ticket.release! if inventory_reserved
       return
+    end
+    ticket_item.pricing_version = @ticket.pricing_version
+    ticket_item.pricing_reason = if ticket_item.payment_method_id.nil?
+      "no_payment_method"
+    elsif ticket_item.original_price.to_i.zero?
+      "zero_price"
+    elsif ticket_item.amount.zero?
+      "fully_discounted"
+    else
+      "priced"
     end
     ticket_item.inventory_reserved = inventory_reserved
     ticket_item.group_id = @ticket.group_id if ticket_item.ticket_type == "group"
@@ -317,7 +328,10 @@ class Api::V1::TicketsController < Api::BaseController
       session = StripeGateway.create_checkout_session(setting, ticket_item)
       # Keep the reservation alive at least as long as the session Stripe
       # will happily accept payment on, plus sweeper slack.
-      ticket_item.update!(provider_ref: session.id, reserved_until: Time.zone.at(session.expires_at) + 2.minutes)
+      ticket_item.record_activity!("checkout_session_created", source: "api", actor: current_user,
+        credential_version: setting.credential_version)
+      ticket_item.update!(provider_ref: session.id, credential_version: setting.credential_version,
+        reserved_until: Time.zone.at(session.expires_at) + 2.minutes)
       checkout = session
     end
     return render_error("ticket_item is no longer payable") if stale
@@ -373,9 +387,10 @@ class Api::V1::TicketsController < Api::BaseController
       # place it is ever visible.
       ticket_item.record_activity!(
         ticket_item.provider_ref.present? ? "payment_retried" : "prepay_created",
-        source: "api", actor: current_user, prepay_id: prepay_id, previous_ref: ticket_item.provider_ref
+        source: "api", actor: current_user, prepay_id: prepay_id, previous_ref: ticket_item.provider_ref,
+        credential_version: setting.credential_version
       )
-      ticket_item.update!(provider_ref: prepay_id,
+      ticket_item.update!(provider_ref: prepay_id, credential_version: setting.credential_version,
         reserved_until: WechatPayGateway::ORDER_TTL.from_now + 2.minutes)
     end
     return render_error("ticket_item is no longer payable") if stale
@@ -989,6 +1004,15 @@ class Api::V1::TicketsController < Api::BaseController
     # all three stay consistent by construction instead of by three separate
     # `== "stripe"` tests that a new rail could each be added to separately.
     rail = Ticketing::Quote.fiat_rail(paymethod, quote.chain)
+    setting_id, settings = case rail
+    when "stripe" then [paymethod.stripe_setting_id, StripeSetting]
+    when "wechat" then [paymethod.wechat_pay_setting_id, WechatPaySetting]
+    end
+    credential_version = settings.lock("FOR SHARE").where(id: setting_id).pick(:credential_version) if setting_id
+    if setting_id && !credential_version
+      render_error("payment configuration is no longer available")
+      return nil
+    end
 
     TicketItem.new(
       status: status, ticket_type: @ticket.ticket_type, user: current_user, ticket: @ticket, event: @event,
@@ -1006,6 +1030,7 @@ class Api::V1::TicketsController < Api::BaseController
       # Snapshot the collecting account: refunds/verification use the account
       # that took the money, never "current event owner" (§2.1). One of these
       # per rail — neither is set for a crypto order.
+      credential_version: credential_version,
       stripe_setting_id: rail == "stripe" ? paymethod.stripe_setting_id : nil,
       wechat_pay_setting_id: rail == "wechat" ? paymethod.wechat_pay_setting_id : nil,
       paid_at: status == "succeeded" ? Time.current : nil,

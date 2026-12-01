@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_30_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_01_090000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -321,6 +321,25 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_120000) do
     t.string "name", null: false
     t.datetime "updated_at", null: false
     t.index ["name"], name: "index_domains_on_name", unique: true
+  end
+
+  create_table "event_activities", force: :cascade do |t|
+    t.string "action", null: false
+    t.string "actor_id"
+    t.string "actor_name"
+    t.jsonb "after_values", null: false
+    t.jsonb "before_values", null: false
+    t.string "category", null: false
+    t.datetime "created_at", null: false
+    t.string "event_id", null: false
+    t.string "group_id", null: false
+    t.string "operation_id", null: false
+    t.string "order_id"
+    t.datetime "recorded_at", default: -> { "clock_timestamp()" }, null: false
+    t.string "source", null: false
+    t.string "subject_id", null: false
+    t.string "ticket_id"
+    t.index ["event_id", "created_at", "id"], name: "index_event_activities_on_event_id_and_created_at_and_id"
   end
 
   create_table "event_roles", id: :string, force: :cascade do |t|
@@ -1383,8 +1402,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_120000) do
 
   create_table "stripe_events", id: :string, force: :cascade do |t|
     t.datetime "created_at", null: false
+    t.integer "delivery_count", default: 1, null: false
     t.text "error"
     t.string "event_type", null: false
+    t.string "matched_order_id"
     t.jsonb "payload", default: {}, null: false
     t.datetime "processed_at"
     t.string "stripe_setting_id", null: false, comment: "which key's endpoint received it"
@@ -1396,6 +1417,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_120000) do
   create_table "stripe_settings", id: :string, force: :cascade do |t|
     t.string "account_id", comment: "Stripe acct_…, captured at validation time"
     t.datetime "created_at", null: false
+    t.uuid "credential_version", default: -> { "gen_random_uuid()" }, null: false
     t.string "currency", default: "usd", null: false
     t.string "mode", default: "live", null: false, comment: "live | test — auto-detected from key prefix"
     t.string "name", null: false, comment: "user-facing label shown in key pickers"
@@ -1439,6 +1461,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_120000) do
     t.string "chain"
     t.string "coupon_id"
     t.datetime "created_at", null: false
+    t.uuid "credential_version"
     t.string "currency"
     t.string "discount_data"
     t.integer "discount_value"
@@ -1451,6 +1474,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_120000) do
     t.string "participant_id"
     t.string "payment_method_id"
     t.string "payment_provider", comment: "stripe | evm | free"
+    t.string "pricing_reason"
+    t.uuid "pricing_version"
     t.string "protocol"
     t.string "provider_ref", comment: "Checkout Session / PaymentIntent id for stripe; txhash stays the crypto column"
     t.datetime "released_at", comment: "inventory released exactly once, guarded here — never inferred from status"
@@ -1510,6 +1535,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_120000) do
     t.string "group_id"
     t.integer "membership_duration_days", default: 30, null: false
     t.boolean "need_approval"
+    t.uuid "pricing_version", default: -> { "gen_random_uuid()" }, null: false
     t.integer "quantity"
     t.date "start_date"
     t.string "status", default: "normal", comment: "normal | nosale | hidden | inactive"
@@ -1676,8 +1702,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_120000) do
 
   create_table "wechat_pay_events", id: :string, force: :cascade do |t|
     t.datetime "created_at", null: false
+    t.integer "delivery_count", default: 1, null: false
     t.text "error"
     t.string "event_type", null: false, comment: "TRANSACTION.SUCCESS | REFUND.SUCCESS | REFUND.ABNORMAL | REFUND.CLOSED"
+    t.string "matched_order_id"
     t.jsonb "payload", default: {}, null: false, comment: "envelope with resource replaced by its decrypted contents"
     t.datetime "processed_at"
     t.datetime "updated_at", null: false
@@ -1691,6 +1719,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_120000) do
     t.string "app_id", null: false, comment: "the 公众号 appid; MUST be the one that issued payer.openid"
     t.string "cert_serial", null: false, comment: "商户API证书序列号, sent as the signature's serial_no"
     t.datetime "created_at", null: false
+    t.uuid "credential_version", default: -> { "gen_random_uuid()" }, null: false
     t.string "currency", default: "cny", null: false
     t.string "mchid", null: false, comment: "商户号"
     t.string "name", null: false, comment: "label, e.g. the registered merchant name"
@@ -1873,4 +1902,5 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_30_120000) do
   add_foreign_key "withdrawals", "groups"
   add_foreign_key "withdrawals", "users"
   add_foreign_key "withdrawals", "users", column: "processed_by_id"
+  execute Rails.root.join("db/audit/event_history_v1.sql").read
 end

@@ -156,6 +156,7 @@ Rails.application.routes.draw do
           post :freeze
           post :send_email
         end
+        get "deleted_event_history", to: "event_activities#deleted_events"
         resources :community_projects, only: %i[index show create update] do
           member do
             post :hide
@@ -186,6 +187,7 @@ Rails.application.routes.draw do
       end
 
       resources :events do
+        resources :activities, only: :index, controller: :event_activities
         collection do
           get :pending_approval
         end

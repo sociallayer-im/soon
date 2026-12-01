@@ -45,6 +45,12 @@ class WechatPayWebhookJobTest < ActiveSupport::TestCase
     assert_equal "4200001", item.txhash
     assert_nil record.error
     assert_not_nil record.processed_at
+    assert_equal item.id, record.matched_order_id
+    history = EventActivity.where(event_id: @event.id, order_id: item.id)
+    assert_equal 1, history.where(action: "payment_confirmed").count
+    callback = history.find_by!(action: "callback_processed")
+    assert_equal "succeeded", callback.after_values.fetch("outcome")
+    assert_nil callback.actor_id
   end
 
   # A notification can arrive for a state that is not SUCCESS; the event type

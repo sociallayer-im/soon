@@ -2,6 +2,11 @@ class Api::BaseController < ActionController::API
   include Pundit::Authorization
 
   before_action :authenticate!
+  around_action :attribute_event_history, unless: -> { request.get? || request.head? }
+
+  def attribute_event_history(&action)
+    EventActivity.with_actor(source: "api", operation_id: request.request_id, actor: current_user, &action)
+  end
 
   rescue_from Pundit::NotAuthorizedError do
     render json: { error: "Forbidden" }, status: :forbidden

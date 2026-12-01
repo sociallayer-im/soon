@@ -19,6 +19,9 @@ class Ticketing::Activity < ApplicationRecord
     payment_confirmed
     payment_failed
     payment_retried
+    payment_received_after_event_cancellation
+    event_cancellation_payment_check
+    callback_processed
     callback_rejected
     order_expired
     order_cancelled
@@ -46,9 +49,6 @@ class Ticketing::Activity < ApplicationRecord
   scope :recorded, -> { where.not(source: "backfill") }
   scope :oldest_first, -> { order(:created_at, :id) }
 
-  # The only way to write one. Never raises into the caller: an audit row that
-  # fails must not take a payment down with it — a lost row is bad, a lost
-  # confirmation is worse.
   def self.record!(subject, action, source:, from: nil, to: nil, actor: nil, reason: nil, **metadata)
     create!(
       subject: subject, action: action.to_s, source: source.to_s,
@@ -56,11 +56,6 @@ class Ticketing::Activity < ApplicationRecord
       actor_user_id: actor.respond_to?(:id) ? actor.id : actor,
       reason: reason, metadata: metadata.compact
     )
-  rescue => e
-    Rails.error.report(e, handled: true, context: {
-      subject_type: subject.class.name, subject_id: subject.id, action: action
-    })
-    nil
   end
 
   # Which action a status change means. The same destination says different

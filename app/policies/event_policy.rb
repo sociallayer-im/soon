@@ -69,6 +69,16 @@ class EventPolicy < ApplicationPolicy
   def update?  = owner?(record) || group_admin?(record.group) || event_co_host?(record)
   def destroy? = owner?(record) || group_admin?(record.group)
 
+  def view_activity_history?
+    activity_history_categories.any?
+  end
+
+  def activity_history_categories
+    return [] unless user && update?
+    return %w[event registration ticket pricing order payment] if owner?(record) || group_admin?(record.group)
+    %w[event registration]
+  end
+
   # Publishing a pending event is a group-manager review action — owning the
   # event does not let you approve it yourself.
   def approve? = group_admin?(record.group)

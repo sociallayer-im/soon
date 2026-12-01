@@ -211,6 +211,7 @@ class Api::V1::EventsController < Api::BaseController
     options[:include_participants] = false if params[:include_participants].to_s == "false"
     options[:current_participant] = @event.participants.active.find_by(user_id: current_user.id) if current_user
     policy = EventPolicy.new(current_user, @event)
+    options[:activity_history_categories] = policy.activity_history_categories
     options[:group_pass_required] = policy.group_pass_required?
     options[:group_pass_allows_join] = policy.group_pass_allows_join?
     if current_user && (@event.group.group_ticket_event_id.present? || @event.group.can_join_event == "ticket")

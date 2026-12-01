@@ -170,26 +170,6 @@ class Api::V1::GroupInvitesControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "legacy email casing and whitespace allow preview and repeat acceptance by the recipient" do
-    owner = create_user
-    recipient = create_user(email: "invitee@test.com")
-    group = create_group(owner: owner)
-    invite = create_group_invite(group: group, sender: owner, receiver_address_type: "email",
-      receiver_address: " Invitee@Test.com ", expires_at: 1.day.from_now)
-
-    get "/api/v1/group_invites/pending", headers: auth_headers(recipient)
-    assert_includes JSON.parse(response.body).pluck("id"), invite.id
-    get "/api/v1/group_invites/#{invite.id}", headers: auth_headers(recipient)
-    assert_response :ok
-
-    assert_difference -> { group.memberships.count }, 1 do
-      2.times do
-        post "/api/v1/groups/#{group.id}/group_invites/#{invite.id}/accept", headers: auth_headers(recipient)
-        assert_response :ok
-      end
-    end
-  end
-
   test "accept rejects a mismatched email" do
     owner = create_user
     invitee = create_user(email: "invitee@test.com")

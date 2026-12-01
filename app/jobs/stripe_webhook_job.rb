@@ -8,12 +8,22 @@ class StripeWebhookJob < ApplicationJob
 
   def perform(event_id)
     record = StripeEvent.find(event_id)
-    return if record.processed_at # replayed job after a partial failure
+    record.with_lock do
+      return if record.processed_at
 
-    handle(record)
-    record.update!(processed_at: Time.current)
-  rescue TicketItem::InvalidTransition => e
-    record.update!(processed_at: Time.current, error: e.message)
+      @matched_order = nil
+      begin
+        handle(record)
+      rescue TicketItem::InvalidTransition => error
+        record.update!(error: error.message)
+      end
+      if @matched_order
+        @matched_order.record_activity!("callback_processed", source: "webhook",
+          provider_event_id: record.id, delivery_count: record.delivery_count, channel_result: record.event_type,
+          outcome: record.error.present? ? "rejected" : @matched_order.reload.status)
+      end
+      record.update!(processed_at: Time.current, matched_order_id: @matched_order&.id)
+    end
   end
 
   private
@@ -44,6 +54,8 @@ class StripeWebhookJob < ApplicationJob
 
       item.confirm_payment!(txhash: object["payment_intent"], source: "webhook")
 
+    when "payment_intent.payment_failed"
+      find_item(record, object, by_intent: object["id"])&.record_activity!("payment_failed", source: "webhook")
     when "checkout.session.expired"
       item = find_item(record, object, by_session: object["id"])
       item.timeout(source: "webhook") if item&.status == "pending"
@@ -106,7 +118,7 @@ class StripeWebhookJob < ApplicationJob
       record.update!(error: "setting mismatch: event for setting #{record.stripe_setting_id} referenced order #{item.id} (setting #{item.stripe_setting_id})")
       return nil
     end
-    item
+    @matched_order = item
   end
 
   def amounts_match?(session, item)

@@ -68,7 +68,7 @@ class Event < ApplicationRecord
       break unless participant
 
       participant.event = self
-      participant.transition!(:attending)
+      EventActivity.with_actor(source: "waitlist") { participant.transition!(:attending) }
       participant.notify_registration!(initiator: initiator)
       EventMailer.participant_approved(participant_id: participant.id).deliver_later
     end

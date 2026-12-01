@@ -30,29 +30,33 @@ class Api::V1::StripeSettingsController < Api::BaseController
 
   # PATCH /api/v1/stripe_settings/:id — rename, or rotate the key in place
   def update
-    @setting.assign_attributes(setting_params)
-    key_changed = @setting.will_save_change_to_secret_key?
-    # Rotating the key (possibly to a DIFFERENT Stripe account) while orders
-    # are in flight would strand them: their sessions become unverifiable,
-    # their webhooks unsigned, their refunds unroutable. Same guard as destroy.
-    if key_changed && blocking_orders?(@setting)
-      return render_error("this key has pending or recently paid orders and cannot be rotated yet")
+    @setting.with_lock do
+      @setting.assign_attributes(setting_params)
+      key_changed = @setting.will_save_change_to_secret_key?
+      # Rotating the key (possibly to a DIFFERENT Stripe account) while orders
+      # are in flight would strand them: their sessions become unverifiable,
+      # their webhooks unsigned, their refunds unroutable. Same guard as destroy.
+      if key_changed && blocking_orders?(@setting)
+        return render_error("this key has pending or recently paid orders and cannot be rotated yet")
+      end
+      StripeGateway.delete_webhook_endpoint(StripeSetting.find(@setting.id)) if key_changed
+      validate_and_save(@setting, key_changed: key_changed)
     end
-    StripeGateway.delete_webhook_endpoint(StripeSetting.find(@setting.id)) if key_changed
-    validate_and_save(@setting, key_changed: key_changed)
   end
 
   # DELETE /api/v1/stripe_settings/:id
   # Blocked while non-final orders reference this key: without it we can
   # neither verify pending payments nor refund recent ones (§2.1).
   def destroy
-    if blocking_orders?(@setting)
-      return render_error("this key has pending or recently paid orders and cannot be removed yet")
-    end
+    @setting.with_lock do
+      if blocking_orders?(@setting)
+        return render_error("this key has pending or recently paid orders and cannot be removed yet")
+      end
 
-    StripeGateway.delete_webhook_endpoint(@setting)
-    @setting.destroy
-    head :no_content
+      StripeGateway.delete_webhook_endpoint(@setting)
+      @setting.destroy
+      head :no_content
+    end
   end
 
   private

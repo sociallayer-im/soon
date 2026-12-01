@@ -52,21 +52,23 @@ class TicketItem < ApplicationRecord
   # everything in attrs is written as a column, so a stray audit field there
   # raises UnknownAttributeError from inside a payment.
   def transition!(to, source: "system", actor: nil, reason: nil, action: nil, metadata: {}, **attrs)
-    to = to.to_s
-    from = status
-    unless TRANSITIONS.fetch(status, []).include?(to)
-      raise InvalidTransition, "ticket_item #{id}: #{status} → #{to}"
-    end
-    if status == "succeeded" && to == "cancelled" && amount.to_i.positive?
-      raise InvalidTransition, "ticket_item #{id} was paid — refund it instead of cancelling"
-    end
-    update!(attrs.merge(status: to))
+    with_lock do
+      to = to.to_s
+      from = status
+      unless TRANSITIONS.fetch(status, []).include?(to)
+        raise InvalidTransition, "ticket_item #{id}: #{status} → #{to}"
+      end
+      if status == "succeeded" && to == "cancelled" && amount.to_i.positive?
+        raise InvalidTransition, "ticket_item #{id} was paid — refund it instead of cancelling"
+      end
+      update!(attrs.merge(status: to))
 
-    Ticketing::Activity.record!(
-      self, action || Ticketing::Activity.action_for_transition(from, to),
-      source: source, from: from, to: to, actor: actor, reason: reason,
-      **{ provider: payment_provider, amount: amount, currency: currency }.merge(metadata)
-    )
+      Ticketing::Activity.record!(
+        self, action || Ticketing::Activity.action_for_transition(from, to),
+        source: source, from: from, to: to, actor: actor, reason: reason,
+        **{ provider: payment_provider, amount: amount, currency: currency }.merge(metadata)
+      )
+    end
   end
 
   # Non-transition events worth remembering: a retry, a rejected callback, a
