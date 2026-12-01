@@ -1,0 +1,77 @@
+app/blueprints/event_blueprint.rb
+  s_a4066d71f584a5::t_79b1f757f8b7d7 81
+app/controllers/api/base_controller.rb
+  s_a4066d71f584a5::t_ba3a3c8e9b2915 5-9
+app/controllers/api/v1/event_activities_controller.rb
+  s_a4066d71f584a5::t_f189a2075d4b27 1-60
+app/controllers/api/v1/events_controller.rb
+  s_a4066d71f584a5::t_1defbcef2eca02 214
+app/controllers/api/v1/stripe_settings_controller.rb
+  s_a4066d71f584a5::t_2333184d73aff3 33-43,51-54,56-59
+app/controllers/api/v1/stripe_webhooks_controller.rb
+  s_a4066d71f584a5::t_6e95f6ade92146 28-30
+app/controllers/api/v1/tickets_controller.rb
+  s_a4066d71f584a5::t_000280b23ed98e 125,158-167,331-334,390-391,393,1007-1015,1033
+app/controllers/api/v1/wechat_pay_webhooks_controller.rb
+  s_a4066d71f584a5::t_9118fff6dee8d7 42-44
+app/jobs/application_job.rb
+  s_a4066d71f584a5::t_07fb01fa83e878 2-5
+app/jobs/stripe_webhook_job.rb
+  s_a4066d71f584a5::t_3689921d37cc70 11-26,57-58,121
+app/jobs/wechat_pay_webhook_job.rb
+  s_a4066d71f584a5::t_7ca761e0301d7d 10-25,139
+app/models/event.rb
+  s_a4066d71f584a5::t_b6acfe2ed2d6b9 71
+app/models/event_activity.rb
+  s_a4066d71f584a5::t_5f7d05a92fe533 1-18
+app/models/ticket.rb
+  s_a4066d71f584a5::t_93c46db68db730 5-9
+app/models/ticket_item.rb
+  s_a4066d71f584a5::t_74dd6d8f47fa5b 55-64,66-71
+app/models/ticketing/activity.rb
+  s_a4066d71f584a5::t_be1ec6ab114bec 22-24
+app/policies/event_policy.rb
+  s_a4066d71f584a5::t_ae5338a8a295ed 72-81
+config/initializers/event_history_schema.rb
+  s_a4066d71f584a5::t_a203a8ffa9c6f4 1-13
+config/routes.rb
+  s_a4066d71f584a5::t_09dc8e72ae1dcd 159,190
+db/audit/event_history_v1.sql
+  s_a4066d71f584a5::t_a215d70f489c4d 1-160
+db/migrate/20261201090000_create_event_activities.rb
+  s_a4066d71f584a5::t_693fd2568a7d54 1-89
+test/controllers/api/v1/event_activities_test.rb
+  s_a4066d71f584a5::t_7a267c49294207 1-227
+test/controllers/api/v1/mini706_test.rb
+  s_a4066d71f584a5::t_52294b80326954 191-195
+test/controllers/api/v1/ticket_cancellation_concurrency_test.rb
+  s_a4066d71f584a5::t_f9a0798b58bf49 6-113
+test/controllers/api/v1/tickets_stripe_flow_test.rb
+  s_a4066d71f584a5::t_0bc879ee559672 29-30,42-45
+test/controllers/api/v1/tickets_wechat_flow_test.rb
+  s_a4066d71f584a5::t_338a07a1ea5903 30-31,45-48
+test/jobs/stripe_webhook_job_test.rb
+  s_a4066d71f584a5::t_dba679c2b4c1f8 41-58
+test/jobs/wechat_pay_webhook_job_test.rb
+  s_a4066d71f584a5::t_dfb5a571408428 48-53
+test/models/ticket_item_test.rb
+  s_a4066d71f584a5::t_feeafbfafc6cdf 73,79-82
+test/models/ticketing_activity_test.rb
+  s_a4066d71f584a5::t_0746f2d1598ad6 78,82,85-86,88
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7efe0fad0a62648147fd4e6d8e37ddce39c2af5a",
+  "prompts": {},
+  "sessions": {
+    "s_a4066d71f584a5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a20931-091c-72e3-a378-56e730c09435",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "jiangplus <jiang.plus.times@gmail.com>"
+    }
+  }
+}
