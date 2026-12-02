@@ -2,7 +2,11 @@ class Ticket < ApplicationRecord
   belongs_to :event
   belongs_to :group, optional: true
   has_many :ticket_items, dependent: :delete_all
-  has_many :payment_methods, as: :item, dependent: :delete_all
+  has_many :payment_methods, as: :item
+
+  # Remove the payment methods after their ticket so the history cannot treat
+  # deleting a ticket as making it available for free.
+  after_destroy { PaymentMethod.where(item_type: "Ticket", item_id: id).delete_all }
 
   accepts_nested_attributes_for :payment_methods, allow_destroy: true
 
@@ -31,6 +35,17 @@ class Ticket < ApplicationRecord
   # designated ticket event still gets its group_id auto-filled before
   # group_matches_event_group checks it.
   before_validation :inherit_group_ticket_type
+
+  def group_pass_covers_dates?(period)
+    if start_date || end_date
+      return false unless start_date && end_date
+      (start_date..end_date).overlaps?(period)
+    elsif days_allowed.present?
+      days_allowed.any? { |day| period.cover?(day) }
+    else
+      true
+    end
+  end
 
   # Atomically claims one unit of quantity. Returns true if reserved (or unlimited),
   # false if sold out — never lets quantity go negative under concurrent callers.

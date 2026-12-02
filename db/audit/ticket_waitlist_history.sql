@@ -1,0 +1,1 @@
+CREATE OR REPLACE TRIGGER event_history AFTER INSERT OR UPDATE OR DELETE ON ticket_waitlist_entries FOR EACH ROW EXECUTE FUNCTION event_history_capture('registration','user_id ticket_id status ticket_item_id');

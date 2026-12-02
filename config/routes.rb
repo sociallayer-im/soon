@@ -156,6 +156,7 @@ Rails.application.routes.draw do
           post :freeze
           post :send_email
         end
+        get "deleted_event_history", to: "event_activities#deleted_events"
         resources :community_projects, only: %i[index show create update] do
           member do
             post :hide
@@ -168,8 +169,12 @@ Rails.application.routes.draw do
           end
         end
         patch "members/:user_id/group_passes", to: "tickets#update_group_passes"
+        post "group_pass_tracks/lookup", to: "group_pass_tracks#lookup"
+        patch "group_pass_tracks", to: "group_pass_tracks#update"
+        patch "group_pass_tracks/tickets/:ticket_id", to: "group_pass_tracks#configure"
         resources :memberships, only: %i[index create update destroy] do
           post :lookup_emails, on: :collection
+          post :check, on: :collection
         end
         resources :group_invites, only: %i[index create destroy] do
           member do
@@ -186,6 +191,7 @@ Rails.application.routes.draw do
       end
 
       resources :events do
+        resources :activities, only: :index, controller: :event_activities
         collection do
           get :pending_approval
         end
@@ -211,10 +217,14 @@ Rails.application.routes.draw do
         patch  "form/submission",  to: "forms#update_submission"
         get    "form/submissions", to: "forms#list_submissions"
 
+        get    "ticket_waitlist", to: "tickets#waitlist_roster"
+        delete "ticket_waitlist/:entry_id", to: "tickets#remove_waitlist_entry"
         resources :tickets, only: %i[index create]
         patch  "tickets/:ticket_id", to: "tickets#update"
         delete "tickets/:ticket_id", to: "tickets#destroy"
         post "tickets/:ticket_id/rsvp", to: "tickets#rsvp"
+        post "tickets/:ticket_id/waitlist", to: "tickets#join_waitlist"
+        delete "tickets/:ticket_id/waitlist", to: "tickets#leave_waitlist"
       end
 
       resources :places,   only: %i[index show create] do
@@ -399,6 +409,7 @@ Rails.application.routes.draw do
       get  "tickets/coupon_price",            to: "tickets#coupon_price"
       get  "tickets/order_summary",           to: "tickets#order_summary"
       get  "tickets/list",                    to: "tickets#list"
+      get  "tickets/my_restricted_orders",    to: "tickets#my_restricted_orders"
       get  "tickets/coupons",                 to: "tickets#coupons"
       get  "tickets/coupon",                  to: "tickets#coupon"
       get  "tickets/coupon_usage",            to: "tickets#coupon_usage"

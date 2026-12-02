@@ -62,7 +62,8 @@ class Api::V1::VenuesController < Api::BaseController
                     .where.not(status: "cancelled")
     overlap = overlap.where.not(id: params[:exclude_event_id]) if params[:exclude_event_id].present?
     event = overlap.order(:start_time).first
-    render json: { event: event && JSON.parse(EventBlueprint.render(event)) }
+    visible = event && EventPolicy.new(current_user, event).private_track_access?
+    render json: { event: visible ? JSON.parse(EventBlueprint.render(event)) : nil, conflict: event.present? }
   end
 
   # POST /api/v1/venues/:id/availability — replaces the venue's availability set.

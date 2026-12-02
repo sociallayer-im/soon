@@ -13,7 +13,7 @@ class GroupBlueprint < Blueprinter::Base
   # consumer (sola-sdk popup_city.ts toPopupCity) reads only scalars.
   view :card do
     fields :bio, :location, :timezone, :start_date, :end_date, :active,
-           :banner_image_url, :banner_link_url, :banner_text, :featured_image_url,
+           :home_banner, :home_banner_link, :banner_image_url, :banner_link_url, :banner_text, :featured_image_url,
            :social_links, :group_tags, :event_tag_list, :requirement_tag_list, :venue_tag_list,
            :can_publish_event, :can_join_event, :can_view_event, :require_event_approval, :self_service_ticket_refunds,
            # Whether this group shows discussion boards, and who may start a
@@ -65,7 +65,9 @@ class GroupBlueprint < Blueprinter::Base
     end
     association :parent, blueprint: GroupBlueprint
     association :children, blueprint: GroupBlueprint
-    association :tracks, blueprint: TrackBlueprint
+    association :tracks, blueprint: TrackBlueprint do |group, options|
+      options[:visible_tracks] || group.tracks
+    end
     # Source is active_venues (archived: false) but the key stays `venues` —
     # removed venues are soft-deleted and must not appear in any list.
     association :active_venues, blueprint: VenueBlueprint, name: :venues

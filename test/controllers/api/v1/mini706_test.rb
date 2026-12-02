@@ -188,9 +188,11 @@ class Api::V1::Mini706Test < ActionDispatch::IntegrationTest
     assert_equal "refund required before cancel", json_response["error"]
 
     delete "/api/v1/events/#{event.id}", headers: auth_headers(owner)
-    assert_response :unprocessable_entity
-    assert_equal "refund required before cancel", json_response["error"]
-    assert_equal "draft", event.reload.status
+    assert_response :accepted
+    assert_equal "cancelling", json_response["status"]
+    assert_equal "cancelling", event.reload.status
+    assert_not event.finish_cancellation!
+    assert_equal "succeeded", item.reload.status
   end
 
   test "a free join records a registration message for the attendee" do

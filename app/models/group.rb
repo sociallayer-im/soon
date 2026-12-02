@@ -18,6 +18,20 @@ class Group < ApplicationRecord
   has_many :community_projects, dependent: :restrict_with_error
 
   validates :community_projects_intro, length: { maximum: 3000 }
+  normalizes :home_banner_link, with: ->(value) { value.strip.presence }
+  validate :home_banner_link_is_web_url
+
+  def home_banner_link_is_web_url
+    return if home_banner_link.blank?
+
+    url = URI.parse(home_banner_link)
+    return if url.is_a?(URI::HTTP) && url.host.present? && url.userinfo.nil?
+
+    errors.add(:home_banner_link, "must be an HTTP or HTTPS URL")
+  rescue URI::InvalidURIError
+    errors.add(:home_banner_link, "must be an HTTP or HTTPS URL")
+  end
+  private :home_banner_link_is_web_url
   has_many :venues, dependent: :destroy
   # Removing a venue is a soft delete (VenuesController#destroy sets archived),
   # so `venues` still contains removed rows — it exists for dependent: :destroy

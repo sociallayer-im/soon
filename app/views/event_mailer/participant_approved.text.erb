@@ -1,6 +1,6 @@
-You're in!
+<%= @payment_pending ? "Application approved" : "You're in!" %>
 
-Your application to <%= @event.title %> was approved. A calendar invite is attached.
+Your application to <%= @event.title %> was approved. <%= @payment_pending ? "Open the event to pay and confirm your registration." : "A calendar invite is attached." %>
 
 When: <%= @event.local_start&.strftime("%b %-d, %Y · %H:%M %Z") %>
 <% if @event.location_text.present? %>Where: <%= @event.location_text %>

@@ -42,7 +42,9 @@ class Api::V1::ParticipantsController < Api::BaseController
 
   # GET /api/v1/registrations — the signed-in user's registrations.
   def mine
-    scope = current_user.participants.where.not(status: "cancelled")
+    registrations = current_user.participants.where.not(status: "cancelled")
+    events = Event.where(id: registrations.select(:event_id)).with_track_access(current_user)
+    scope = registrations.where(event_id: events.select(:id))
                          .includes(event: [ :group, :place, :venue, :owner, :track, { tickets: :payment_methods } ])
                          .order(Arel.sql("registered_at DESC NULLS LAST"), id: :desc)
     limit = params.fetch(:limit, PAGY_DEFAULT_LIMIT).to_i
@@ -55,24 +57,8 @@ class Api::V1::ParticipantsController < Api::BaseController
   # GET /api/v1/registrations/:id
   def registration
     participant = current_user.participants.includes(event: [ :group, :place, :venue, :owner, :track, { tickets: :payment_methods } ]).find(params[:id])
-    render json: registration_payload(participant, detail: true)
-  end
+    return render_not_found unless EventPolicy.new(current_user, participant.event).private_track_access?
 
-  # GET /api/v1/registrations — the signed-in user's registrations.
-  def mine
-    scope = current_user.participants.where.not(status: "cancelled")
-                         .includes(event: [ :group, :place, :venue, :owner, :track, { tickets: :payment_methods } ])
-                         .order(Arel.sql("registered_at DESC NULLS LAST"), id: :desc)
-    limit = params.fetch(:limit, PAGY_DEFAULT_LIMIT).to_i
-    limit = PAGY_DEFAULT_LIMIT if limit <= 0
-    pagy = Pagy::Offset.new(count: scope.count, page: params.fetch(:page, 1).to_i, limit: [ limit, PAGY_MAX_LIMIT ].min)
-    data = pagy.records(scope).map { |participant| registration_payload(participant) }
-    render json: { data: data, meta: pagy_metadata(pagy) }
-  end
-
-  # GET /api/v1/registrations/:id
-  def registration
-    participant = current_user.participants.includes(event: [ :group, :place, :venue, :owner, :track, { tickets: :payment_methods } ]).find(params[:id])
     render json: registration_payload(participant, detail: true)
   end
 
@@ -85,16 +71,8 @@ class Api::V1::ParticipantsController < Api::BaseController
 
       return render_error("registration is closed") if @event.registration_closed?
 
-      if @event.form_id
-        required_field_ids = FormField.where(form_id: @event.form_id, required: true, for_admin: false).pluck(:id)
-        if required_field_ids.any?
-          answers = Array(params[:form_answers])
-          missing = required_field_ids.reject do |fid|
-            answer = answers.find { |a| a[:field_id].to_s == fid.to_s }
-            answer && answer[:value].present?
-          end
-          return render_error("missing required form fields") if missing.any?
-        end
+      if @event.form_id && FormBuilder.missing_required_answers?(@event.form.form_fields, params[:form_answers])
+        return render_error("missing required form fields")
       end
 
       is_manager = current_user.memberships.exists?(group: @event.group, role: %w[manager owner])
@@ -314,24 +292,24 @@ class Api::V1::ParticipantsController < Api::BaseController
   # Event owner or group admin/owner moves a pending (requires-approval) participant to attending.
   def approve
     authorize @event, :update?
-    @event.with_lock do
-      participant = @event.participants.find(params[:id])
+    with_review_locks do |participant, review_orders|
       return render_error("participant is not pending") unless participant.status == "pending"
       unless EventPolicy.new(participant.user, @event).group_pass_allows_join?
         return render_error("the participant needs a group pass valid for this event")
       end
 
-      participant.event = @event
       return render_error("registration is closed") if @event.registration_closed?
 
       status = "attending"
       if @event.waitlist_enabled?
         @event.promote_waitlist!(initiator: current_user)
         status = "waitlisted" if @event.participant_capacity_error
-      elsif (error = @event.participant_capacity_error)
+      elsif (error = @event.participant_capacity_error(excluding_participant: participant))
         return render_error(error)
       end
       participant.transition!(status)
+      deadline = Api::V1::TicketsController::RESERVATION_TTL.from_now
+      review_orders.select { |order| order.status == "pending" }.each { |order| order.update!(reserved_until: deadline) }
       sync_form_submission!(participant, "approved")
       if participant.seated?
         participant.notify_registration!(initiator: current_user)
@@ -348,20 +326,53 @@ class Api::V1::ParticipantsController < Api::BaseController
   # Event owner or group admin/owner declines a pending applicant.
   def reject
     authorize @event, :update?
-    @event.with_lock do
-      participant = @event.participants.find(params[:id])
+    with_review_locks do |participant, review_orders|
       return render_error("participant is not pending or waitlisted") unless %w[pending waitlisted].include?(participant.status)
 
       previous_status = participant.status
       participant.transition!(:declined)
+      review_orders.each do |order|
+        if order.status == "pending"
+          order.cancel(actor: current_user)
+        elsif order.status == "succeeded" && order.amount.to_i.zero?
+          order.transition!(:cancelled, source: "api", actor: current_user)
+          order.release_resources!
+        end
+      end
+      participant.refresh_payment_status! if review_orders.any?
       Activity.create!(item: participant, initiator: current_user, action: "registration/rejection_recorded",
         payload: { event_id: @event.id, user_id: participant.user_id, previous_status: previous_status, status: participant.status })
       sync_form_submission!(participant, "rejected")
       EventMailer.participant_rejected(participant_id: participant.id).deliver_later
       render json: ParticipantBlueprint.render(participant)
     end
+  rescue TicketItem::PaymentStillOpen => e
+    render_error(e.message)
   rescue ActiveRecord::RecordNotFound
     render_not_found
+  end
+
+  private def with_review_locks
+    participant = @event.participants.find(params[:id])
+    orders = @event.ticket_items.awaiting_registration_approval.where(participant_id: participant.id)
+    # Payment and expiry lock orders before the event. If a concurrently
+    # submitted ticket changed the set, release the locks and try that set.
+    loop do
+      stable = Event.transaction(requires_new: true) do
+        ids = orders.order(:id).pluck(:id)
+        locked = TicketItem.where(id: ids).order(:id).lock.to_a
+        @event.lock!
+        unless orders.order(:id).pluck(:id) == ids
+          raise ActiveRecord::Rollback
+        end
+
+        participant.reload
+        participant.event = @event
+        yield participant, locked
+        true
+      end
+      break if stable
+    end
   end
 
   # POST /api/v1/events/:event_id/participants/check_in
@@ -375,6 +386,10 @@ class Api::V1::ParticipantsController < Api::BaseController
     # A waitlisted participant has not been assigned a seat.
     participant = @event.participants.active.where.not(status: "waitlisted").find_by(user_id: params[:user_id])
     return render_error("user is not a participant of this event") unless participant
+
+    unless EventPolicy.new(participant.user, @event).private_track_access?
+      return render_error("the participant needs a group pass valid for this private track")
+    end
 
     participant.update!(checked_in_at: Time.current)
     render json: ParticipantBlueprint.render(participant)

@@ -21,7 +21,7 @@ class Api::V1::EventsController < Api::BaseController
   def index
     cache_when_anonymous!(max_age: 30)
     scope = Event.includes(:group, :place, :venue, :owner, :track, tickets: :payment_methods).visible_to(current_user)
-    scope = apply_filters(scope)
+    scope = apply_filters(scope).with_track_access(current_user)
     render_collection scope, blueprint: EventBlueprint, **personalization_options
   end
 
@@ -211,10 +211,19 @@ class Api::V1::EventsController < Api::BaseController
     options[:include_participants] = false if params[:include_participants].to_s == "false"
     options[:current_participant] = @event.participants.active.find_by(user_id: current_user.id) if current_user
     policy = EventPolicy.new(current_user, @event)
+    options[:activity_history_categories] = policy.activity_history_categories
     options[:group_pass_required] = policy.group_pass_required?
     options[:group_pass_allows_join] = policy.group_pass_allows_join?
     if current_user && (@event.group.group_ticket_event_id.present? || @event.group.can_join_event == "ticket")
       options[:current_group_passes] = policy.group_passes.map(&:ticket).uniq(&:id)
+    end
+    waitlist = Ticketing::Waitlist.new(@event)
+    eligible_ticket_ids = @event.tickets.filter_map { |ticket| ticket.id if waitlist.supported?(ticket) }
+    if eligible_ticket_ids.any?
+      options[:ticket_waitlist] = {
+        ticket_ids: eligible_ticket_ids,
+        current_entry: current_user && @event.ticket_waitlist_entries.active.find_by(user: current_user)&.buyer_state
+      }
     end
     options[:reveal_image_note] = reveal_image_note?(options[:current_participant])
     options

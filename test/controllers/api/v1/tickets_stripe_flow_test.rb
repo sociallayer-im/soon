@@ -26,6 +26,8 @@ class Api::V1::TicketsStripeFlowTest < ActionDispatch::IntegrationTest
 
   test "checkout_session mints a session, stores provider_ref, extends the reservation" do
     item = create_order(reserved_until: 5.minutes.from_now)
+    item.update!(credential_version: SecureRandom.uuid)
+    actual_version = @setting.reload.credential_version
     session = OpenStruct.new(id: "cs_new", url: "https://checkout.stripe.com/c/cs_new",
       status: "open", expires_at: 35.minutes.from_now.to_i)
 
@@ -37,6 +39,10 @@ class Api::V1::TicketsStripeFlowTest < ActionDispatch::IntegrationTest
     assert_equal "https://checkout.stripe.com/c/cs_new", json_response["checkout_url"]
     assert_equal "cs_new", item.reload.provider_ref
     assert item.reserved_until > 30.minutes.from_now, "reservation must outlive the session"
+    assert_equal actual_version, item.credential_version
+    entry = EventActivity.find_by!(order_id: item.id, action: "checkout_session_created")
+    assert_equal actual_version, entry.after_values.fetch("credential_version")
+    assert_equal @buyer.id, entry.actor_id
   end
 
   test "checkout_session returns the SAME open session on a second click" do

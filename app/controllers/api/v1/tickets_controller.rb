@@ -1,6 +1,7 @@
 class Api::V1::TicketsController < Api::BaseController
   skip_before_action :authenticate!, only: %i[set_payment_status list_group_ticket_types check_coupon coupon_price]
-  before_action :set_event, only: %i[create update destroy rsvp]
+  before_action :authenticate_optional!, only: %i[check_coupon coupon_price]
+  before_action :set_event, only: %i[create update destroy rsvp join_waitlist leave_waitlist waitlist_roster remove_waitlist_entry]
   before_action :set_ticket, only: %i[update destroy rsvp]
 
   STRIPE_MIN_CENTS = PaymentMethod::STRIPE_MIN_CENTS
@@ -36,10 +37,11 @@ class Api::V1::TicketsController < Api::BaseController
   def update
     authorize @event, :update?
     return render_not_found unless @ticket
+    authorize @event.group, :manage?, policy_class: GroupPolicy if @ticket.private_track_ids.present?
     return if stripe_setting_rejected?(@event)
     return if wechat_organizer_rejected?(@event)
 
-    if @ticket.update(ticket_params)
+    if @event.with_lock { @ticket.reload.update(ticket_params) }
       render json: TicketBlueprint.render(@ticket, view: :extended)
     else
       render_error(@ticket.errors.full_messages.join(", "))
@@ -52,11 +54,14 @@ class Api::V1::TicketsController < Api::BaseController
   def destroy
     authorize @event, :update?
     return render_not_found unless @ticket
+    authorize @event.group, :manage?, policy_class: GroupPolicy if @ticket.private_track_ids.present?
 
-    if @ticket.ticket_items.exists?
-      @ticket.update!(status: "inactive")
-    else
-      @ticket.destroy
+    @event.with_lock do
+      if @ticket.ticket_items.exists? || @event.ticket_waitlist_entries.where(ticket: @ticket).exists?
+        @ticket.update!(status: "inactive")
+      else
+        @ticket.destroy!
+      end
     end
     head :no_content
   end
@@ -64,6 +69,7 @@ class Api::V1::TicketsController < Api::BaseController
   # GET /api/v1/events/:event_id/tickets
   def index
     event = Event.find(params[:event_id])
+    authorize event, :show? if event.track&.requires_private_pass?
     render_collection event.tickets, blueprint: TicketBlueprint, view: :extended
   rescue ActiveRecord::RecordNotFound
     render_not_found
@@ -86,28 +92,65 @@ class Api::V1::TicketsController < Api::BaseController
     end
   end
 
+  def join_waitlist
+    @event.with_lock do
+      set_ticket
+      return render_not_found unless @ticket
+      return unless ticket_registration_allowed?
+      waitlist = Ticketing::Waitlist.new(@event)
+      return render_error("waitlist is only available for paid event tickets") unless waitlist.supported?(@ticket)
+
+      return render_error("you already have a registration or order for this event") if waitlist.existing_registration?(current_user)
+
+      entries = @event.ticket_waitlist_entries
+      if (entry = entries.active.find_by(user: current_user))
+        return render_error("leave your current ticket waitlist before joining another") if entry.ticket_id != @ticket.id
+        return render json: entry.buyer_state
+      end
+      if @event.participant_capacity_error.nil? && (@ticket.quantity.nil? || @ticket.quantity.positive?)
+        return render json: { error: "A ticket is available now. Open the ticket to check out.", code: "TICKET_AVAILABLE" }, status: :unprocessable_entity
+      end
+
+      entry = entries.create!(ticket: @ticket, user: current_user)
+      entry.record_activity!("registration/ticket_waitlist_joined", current_user)
+      render json: entry.buyer_state, status: :created
+    end
+  end
+
+  def leave_waitlist
+    @event.with_lock do
+      entry = @event.ticket_waitlist_entries.active.find_by(user: current_user, ticket_id: params[:ticket_id])
+      cancel_waitlist_entry(entry, "registration/ticket_waitlist_left")
+    end
+    head :no_content
+  end
+
+  def waitlist_roster
+    authorize @event, :update?
+    entries = @event.ticket_waitlist_entries.active
+      .includes(:user).order(:created_at, :id)
+    render_collection entries, blueprint: TicketWaitlistEntryBlueprint
+  end
+
+  def remove_waitlist_entry
+    authorize @event, :update?
+    @event.with_lock do
+      entry = @event.ticket_waitlist_entries.active.find_by(id: params[:entry_id])
+      cancel_waitlist_entry(entry, "registration/ticket_waitlist_removed")
+    end
+    head :no_content
+  end
+
   def create_rsvp
-    return render_error("event closed") if %w[closed cancelling cancelled].include?(@event.status)
-    return render_error("event ended") if Rails.env.production? && @event.end_time && @event.end_time + 1.hour < Time.current
-
-    policy = EventPolicy.new(current_user, @event)
-    unless @event.group_ticket_event? || policy.join?
-      message = policy.group_pass_required? ? "a group pass valid for this event is required" : "you are not allowed to join this event"
-      return render_error(message, status: :forbidden)
-    end
-
-    participant = Participant.find_by(event: @event, user: current_user)
-    if !participant&.seated? && (error = @event.participant_capacity_error)
-      return render_error(error)
-    end
+    set_ticket
     return render_not_found unless @ticket
-    return render_error("ticket is not on sale") unless @ticket.status == "normal"
-    return render_error("ticket sale has ended") if @ticket.end_time && @ticket.end_time < Time.current
-    if @ticket.check_badge_class_id.present? && !holds_required_badge?(@ticket)
-      return render_error("this ticket requires a badge you do not hold", status: :forbidden)
-    end
-    if @ticket.check_group_ids.present? && !member_of_required_group?(@ticket)
-      return render_error("this ticket is limited to members of specific groups", status: :forbidden)
+    return unless ticket_registration_allowed?
+    waitlist = Ticketing::Waitlist.new(@event)
+    waitlist_entry = @event.ticket_waitlist_entries.active.find_by(user: current_user, ticket: @ticket)
+    participant = Participant.find_by(event: @event, user: current_user)
+    if !participant&.seated? && (error = @event.participant_capacity_error(excluding_participant: participant))
+      return render_waitlist_error("TICKET_WAITLIST_AVAILABLE", error) if waitlist.supported?(@ticket)
+      return render_error(error)
     end
     # A live order for THIS ticket already exists — a double-click, or a retry
     # during the post-payment confirmation window. Reserving again would hold a
@@ -121,7 +164,14 @@ class Api::V1::TicketsController < Api::BaseController
     if TicketItem.exists?(event_id: @event.id, ticket_id: @ticket.id, user_id: current_user.id, status: %w[succeeded partially_refunded])
       return render_error("you already have a paid order for this ticket")
     end
-    return render_error("run out of ticket") unless @ticket.reserve!
+    if @event.form_id && FormBuilder.missing_required_answers?(@event.form.form_fields, params[:answers])
+      return render_error("missing required form fields")
+    end
+    unless @ticket.reserve!
+      return render_waitlist_error("TICKET_WAITLIST_AVAILABLE", "run out of ticket") if waitlist.supported?(@ticket)
+      return render_error("run out of ticket")
+    end
+    @ticket.lock!
     inventory_reserved = !@ticket.quantity.nil?
 
     # Buying a ticket does not skip the door: an event that requires approval,
@@ -154,6 +204,19 @@ class Api::V1::TicketsController < Api::BaseController
       @ticket.release! if inventory_reserved
       return
     end
+    if participant.status == "pending" && ticket_item.status == "pending"
+      ticket_item.reserved_until = [Ticketing::Waitlist::REVIEW_TTL.from_now, @event.end_time].compact.min
+    end
+    ticket_item.pricing_version = @ticket.pricing_version
+    ticket_item.pricing_reason = if ticket_item.payment_method_id.nil?
+      "no_payment_method"
+    elsif ticket_item.original_price.to_i.zero?
+      "zero_price"
+    elsif ticket_item.amount.zero?
+      "fully_discounted"
+    else
+      "priced"
+    end
     ticket_item.inventory_reserved = inventory_reserved
     ticket_item.group_id = @ticket.group_id if ticket_item.ticket_type == "group"
 
@@ -166,11 +229,13 @@ class Api::V1::TicketsController < Api::BaseController
       # pending (unapproved) buyer holds no seat until approval.
       @event.increment!(:participant_count) if participant.seated? && !was_seated
       ticket_item.save!
+      waitlist_entry&.update!(status: "claimed", ticket_item: ticket_item)
+      @event.ticket_waitlist_entries.active.where(user: current_user).update_all(status: "cancelled", updated_at: Time.current)
       ticket_item.record_activity!("order_placed", source: "api", actor: current_user,
         amount: ticket_item.amount, currency: ticket_item.currency,
         provider: ticket_item.payment_provider, ticket_id: ticket_item.ticket_id)
       consume_coupon!(ticket_item)
-      save_form_submission! if params[:answers].present? && @event.form_id
+      save_form_submission! if @event.form_id && (params[:answers].present? || participant.status == "pending")
       # payment_status is a summary of the orders, never set by hand:
       # confirm_payment! refreshes it for a settled order, so only an order
       # still awaiting payment needs the explicit call.
@@ -182,6 +247,7 @@ class Api::V1::TicketsController < Api::BaseController
       end
     end
 
+    waitlist.reset_after_checkout!(@ticket)
     participant.notify_registration!(initiator: current_user)
     render json: {
       participant: ParticipantBlueprint.render_as_hash(participant, view: :with_message),
@@ -302,6 +368,8 @@ class Api::V1::TicketsController < Api::BaseController
         next
       end
 
+      return unless approved_for_payment?(ticket_item)
+
       if ticket_item.provider_ref.present?
         existing = StripeGateway.retrieve_checkout_session(setting, ticket_item.provider_ref)
         if existing&.status == "open"
@@ -317,7 +385,10 @@ class Api::V1::TicketsController < Api::BaseController
       session = StripeGateway.create_checkout_session(setting, ticket_item)
       # Keep the reservation alive at least as long as the session Stripe
       # will happily accept payment on, plus sweeper slack.
-      ticket_item.update!(provider_ref: session.id, reserved_until: Time.zone.at(session.expires_at) + 2.minutes)
+      ticket_item.record_activity!("checkout_session_created", source: "api", actor: current_user,
+        credential_version: setting.credential_version)
+      ticket_item.update!(provider_ref: session.id, credential_version: setting.credential_version,
+        reserved_until: Time.zone.at(session.expires_at) + 2.minutes)
       checkout = session
     end
     return render_error("ticket_item is no longer payable") if stale
@@ -365,6 +436,8 @@ class Api::V1::TicketsController < Api::BaseController
         next
       end
 
+      return unless approved_for_payment?(ticket_item)
+
       prepay_id = WechatPayGateway.create_jsapi_order(setting, ticket_item, payer_openid: openid)
       # Hold the seat until just past the point WeChat will still accept
       # payment, so the sweeper is never the thing that expires a payable order.
@@ -373,9 +446,10 @@ class Api::V1::TicketsController < Api::BaseController
       # place it is ever visible.
       ticket_item.record_activity!(
         ticket_item.provider_ref.present? ? "payment_retried" : "prepay_created",
-        source: "api", actor: current_user, prepay_id: prepay_id, previous_ref: ticket_item.provider_ref
+        source: "api", actor: current_user, prepay_id: prepay_id, previous_ref: ticket_item.provider_ref,
+        credential_version: setting.credential_version
       )
-      ticket_item.update!(provider_ref: prepay_id,
+      ticket_item.update!(provider_ref: prepay_id, credential_version: setting.credential_version,
         reserved_until: WechatPayGateway::ORDER_TTL.from_now + 2.minutes)
     end
     return render_error("ticket_item is no longer payable") if stale
@@ -585,6 +659,9 @@ class Api::V1::TicketsController < Api::BaseController
         { grants: grants, revocations: revocations }
       end
     end
+    if results[:revocations].any? { |entry| entry[:status] == "revoked" }
+      PrivateTrackPaymentClosureJob.perform_later(group_id: group.id, user_ids: [user.id])
+    end
     render json: results
   rescue TicketItem::InvalidTransition, ActiveRecord::RecordInvalid => e
     render_error(e.message)
@@ -616,6 +693,7 @@ class Api::V1::TicketsController < Api::BaseController
   # GET /api/v1/tickets/check_coupon?event_id=&code=
   def check_coupon
     coupon = Coupon.find_by(event_id: params[:event_id], code: params[:code])
+    return render_not_found if coupon && !EventPolicy.new(current_user, coupon.event).private_track_access?
     coupon = nil if coupon&.removed # a soft-deleted code looks like no code at all
     render json: { coupon: coupon ? CouponBlueprint.render_as_hash(coupon, view: :with_code) : nil }
   end
@@ -635,7 +713,8 @@ class Api::V1::TicketsController < Api::BaseController
   # sees one price and checkout rejects it — both paths run Ticketing::Quote.
   def coupon_price
     coupon = Coupon.find_by(selector_type: "code", code: params[:code])
-    return render_error("coupon not found") if coupon.nil? || coupon.removed
+    return render_error("coupon not found") if coupon.nil? || coupon.removed ||
+      !EventPolicy.new(current_user, coupon.event).private_track_access?
 
     paymethod = PaymentMethod.find_by(id: params[:payment_method_id])
     if paymethod
@@ -680,6 +759,22 @@ class Api::V1::TicketsController < Api::BaseController
       payment_provider: item.payment_provider }
   end
   private :fiat_refund_enabled?, :self_service_cancellation
+
+  # Order ownership can outlive event access. Return only fields needed to
+  # manage cancellation, without embedding any private event data.
+  def my_restricted_orders
+    private_events = Event.where(track_id: Track.private_tracks.select(:id))
+    items = TicketItem.where(user_id: current_user.id, ticket_type: "event", event_id: private_events.select(:id),
+      status: %w[succeeded partially_refunded]).includes(:participant, :refunds, event: [:group, :track])
+      .order(created_at: :desc)
+    render json: items.filter_map { |item|
+      next if EventPolicy.new(current_user, item.event).private_track_access? && !item.private_track_payment_blocked_at?
+      eligibility = self_service_cancellation(item)
+      next unless eligibility
+
+      { id: item.id, self_service_cancellation: eligibility }
+    }
+  end
 
   # GET /api/v1/tickets/list?profile_handle=&event_id=
   def list
@@ -836,15 +931,42 @@ class Api::V1::TicketsController < Api::BaseController
     TicketItem.find_by(chain: params[:chain], event_id: params[:product_id], id: params[:item_id])
   end
 
-  def holds_required_badge?(ticket)
-    Badge.where(badge_class_id: ticket.check_badge_class_id, owner_id: current_user.id)
-         .where.not(status: "burned").exists?
+  def cancel_waitlist_entry(entry, action)
+    return unless entry
+
+    entry.update!(status: "cancelled")
+    entry.record_activity!(action, current_user)
+    Ticketing::Waitlist.new(@event).promote!
   end
 
-  # Any listed group qualifies — the list is an OR, so a ticket can honour
-  # several member communities at once.
-  def member_of_required_group?(ticket)
-    current_user.memberships.active.exists?(group_id: ticket.check_group_ids)
+  def ticket_registration_allowed?
+    policy = EventPolicy.new(current_user, @event)
+    unless policy.private_track_access?
+      render_error("a group pass valid for this private track is required", status: :forbidden)
+      return false
+    end
+    unless @event.ticket_registration_open?
+      render_error("event closed")
+      return false
+    end
+    unless @event.group_ticket_event? || policy.join?
+      message = policy.group_pass_required? ? "a group pass valid for this event is required" : "you are not allowed to join this event"
+      render_error(message, status: :forbidden)
+      return false
+    end
+    if (error = Ticketing::Waitlist.sale_error(@ticket))
+      render_error(error)
+      return false
+    end
+    if (error = Ticketing::Waitlist.eligibility_error(@ticket, current_user))
+      render_error(error, status: :forbidden)
+      return false
+    end
+    true
+  end
+
+  def render_waitlist_error(code, message)
+    render json: { error: message, code: code }, status: :unprocessable_entity
   end
 
   # Consumes one coupon usage for a persisted ticket_item, re-checking
@@ -872,12 +994,8 @@ class Api::V1::TicketsController < Api::BaseController
     submission.status = "pending"
     submission.submitted_at = Time.current
     submission.save!
-    FormAnswer.where(form_submission_id: submission.id).delete_all
-    valid_field_ids = FormField.where(form_id: @event.form_id).pluck(:id)
-    Array(params[:answers]).each do |a|
-      next unless valid_field_ids.include?(a[:field_id].to_s)
-      FormAnswer.create!(form_submission_id: submission.id, form_field_id: a[:field_id], value: a[:value])
-    end
+    field_ids = @event.form.form_fields.where(for_admin: false).pluck(:id)
+    FormBuilder.record_answers!(submission, params[:answers], field_ids)
   end
 
   # Verifies that a payment actually settled, per the item's rail. Returns true
@@ -960,7 +1078,17 @@ class Api::V1::TicketsController < Api::BaseController
   # is the shared gate the three payment endpoints (checkout_session,
   # wechat_prepay, verify_payment) all call before moving money.
   def approved_for_payment?(ticket_item)
-    return true unless ticket_item.participant&.status == "pending"
+    if ticket_item.event && !EventPolicy.new(current_user, ticket_item.event).private_track_access?
+      render_error("a group pass valid for this private track is required", status: :forbidden)
+      return false
+    end
+
+    participant = ticket_item.participant
+    if participant&.status == "declined" || participant&.status == "cancelled"
+      render_error("registration is no longer active")
+      return false
+    end
+    return true unless participant&.status == "pending"
 
     render_error("registration is awaiting approval — payment is not available until then")
     false
@@ -989,6 +1117,15 @@ class Api::V1::TicketsController < Api::BaseController
     # all three stay consistent by construction instead of by three separate
     # `== "stripe"` tests that a new rail could each be added to separately.
     rail = Ticketing::Quote.fiat_rail(paymethod, quote.chain)
+    setting_id, settings = case rail
+    when "stripe" then [paymethod.stripe_setting_id, StripeSetting]
+    when "wechat" then [paymethod.wechat_pay_setting_id, WechatPaySetting]
+    end
+    credential_version = settings.lock("FOR SHARE").where(id: setting_id).pick(:credential_version) if setting_id
+    if setting_id && !credential_version
+      render_error("payment configuration is no longer available")
+      return nil
+    end
 
     TicketItem.new(
       status: status, ticket_type: @ticket.ticket_type, user: current_user, ticket: @ticket, event: @event,
@@ -1006,6 +1143,7 @@ class Api::V1::TicketsController < Api::BaseController
       # Snapshot the collecting account: refunds/verification use the account
       # that took the money, never "current event owner" (§2.1). One of these
       # per rail — neither is set for a crypto order.
+      credential_version: credential_version,
       stripe_setting_id: rail == "stripe" ? paymethod.stripe_setting_id : nil,
       wechat_pay_setting_id: rail == "wechat" ? paymethod.wechat_pay_setting_id : nil,
       paid_at: status == "succeeded" ? Time.current : nil,

@@ -27,6 +27,8 @@ class Api::V1::TicketsWechatFlowTest < ActionDispatch::IntegrationTest
 
   test "wechat_prepay places the order and returns signed bridge parameters" do
     item = create_order(reserved_until: 5.minutes.from_now)
+    item.update!(credential_version: SecureRandom.uuid)
+    actual_version = @merchant.reload.credential_version
 
     WechatPayGateway.stub :create_jsapi_order, "prepay_xyz" do
       post "/api/v1/tickets/wechat_prepay",
@@ -40,6 +42,10 @@ class Api::V1::TicketsWechatFlowTest < ActionDispatch::IntegrationTest
     assert params["paySign"].present?
     assert_equal "prepay_xyz", item.reload.provider_ref
     assert item.reserved_until > 20.minutes.from_now, "the seat must outlive WeChat's own order expiry"
+    assert_equal actual_version, item.credential_version
+    entry = EventActivity.find_by!(order_id: item.id, action: "prepay_created")
+    assert_equal actual_version, entry.after_values.fetch("credential_version")
+    assert_equal @buyer.id, entry.actor_id
   end
 
   # A buyer who signed in by email has no openid, and JSAPI cannot place an

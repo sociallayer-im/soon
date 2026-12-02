@@ -25,10 +25,22 @@ module EventPublication
   # venue, that the requested time is actually bookable. Returns an error string
   # or nil. Shared by create and update.
   def reference_error(event, venue: Venue.lock.find_by(id: event.venue_id), exclude_event_ids: event.id)
+    changing_track = event.will_save_change_to_track_id?
     if event.track_id
-      track = Track.find_by(id: event.track_id)
+      track = (changing_track ? Track.lock : Track.all).find_by(id: event.track_id)
       return "track not found" unless track
       return "track does not belong to this group" unless track.group_id == event.group_id
+      event.track = track
+    end
+
+    if changing_track
+      policy = EventPolicy.new(current_user, event)
+      raise Pundit::NotAuthorizedError unless policy.private_track_access?
+      if event.persisted? && !track&.requires_private_pass? &&
+          Track.private_tracks.exists?(id: event.track_id_in_database) &&
+          !GroupPolicy.new(current_user, event.group).manage?
+        raise Pundit::NotAuthorizedError
+      end
     end
 
     if event.venue_id

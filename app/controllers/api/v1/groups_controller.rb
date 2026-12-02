@@ -43,7 +43,8 @@ class Api::V1::GroupsController < Api::BaseController
     group = Group.with_detail_associations.resolve!(params[:id])
     render json: GroupBlueprint.render(group, view: :detail,
                                        member_group_ids: member_group_ids,
-                                       managed_group_ids: managed_group_ids)
+                                       managed_group_ids: managed_group_ids,
+                                       visible_tracks: group.tracks.merge(Track.visible_to(current_user)))
   end
 
   # POST /api/v1/groups/:id/freeze
@@ -163,7 +164,7 @@ class Api::V1::GroupsController < Api::BaseController
   def group_params
     permitted = params.require(:group).permit(:name, :nickname, :timezone, :location, :city,
       :start_date, :end_date, :bio, :image_url, :logo_url, :parent_id,
-      :banner_image_url, :banner_link_url, :banner_text, :featured_image_url,
+      :home_banner, :home_banner_link, :banner_image_url, :banner_link_url, :banner_text, :featured_image_url,
       :can_publish_event, :can_join_event, :can_view_event, :require_event_approval, :self_service_ticket_refunds,
       :discussion_enabled, :can_post_topic, :map_enabled,
       :poll_enabled, :can_create_poll,

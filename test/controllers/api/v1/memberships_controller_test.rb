@@ -1,6 +1,71 @@
 require "test_helper"
 
 class Api::V1::MembershipsControllerTest < ActionDispatch::IntegrationTest
+  test "membership check returns only active eligibility to a group manager" do
+    group = create_group(owner: create_user)
+    manager = create_user
+    member = create_user
+    member.update!(phone: "+8613800138000")
+    create_membership(group: group, user: manager, role: "manager")
+    membership = create_membership(group: group, user: member, role: "member")
+    path = "/api/v1/groups/#{group.id}/memberships/check"
+    query = { email: " #{member.email.upcase} " }
+    headers = auth_headers(manager)
+
+    post path, params: query, as: :json
+    assert_response :unauthorized
+    post path, params: query, headers: auth_headers(member), as: :json
+    assert_response :forbidden
+
+    [query, { phone: "13800138000" }].each do |input|
+      post path, params: input, headers: headers, as: :json
+      assert_response :ok
+      assert_equal({ "member" => true, "ticket_valid" => false }, json_response)
+      assert_includes response.headers["Cache-Control"], "no-store"
+    end
+
+    membership.update!(expires_at: 1.minute.ago)
+    [query, { email: "unregistered@example.org" }].each do |input|
+      post path, params: input, headers: headers, as: :json
+      assert_response :ok
+      assert_equal({ "member" => false, "ticket_valid" => false }, json_response)
+    end
+
+    [{}, query.merge(phone: member.phone), { phone: "invalid" }, { email: ["bad"] }].each do |input|
+      post path, params: input, headers: headers, as: :json
+      assert_response :unprocessable_entity
+    end
+  end
+
+  test "membership check reports a valid group pass on the group's local date" do
+    travel_to Time.utc(2026, 12, 2, 18) do
+      owner = create_user
+      user = create_user
+      group = create_group(owner: owner, timezone: "Asia/Shanghai")
+      create_membership(group: group, user: user)
+      event = create_group_ticket_event(group: group, owner: owner)
+      path = "/api/v1/groups/#{group.id}/memberships/check"
+      check = -> {
+        post path, params: { email: user.email }, headers: auth_headers(owner), as: :json
+        assert_response :ok
+        assert_equal true, json_response["member"]
+        json_response["ticket_valid"]
+      }
+
+      expired = create_ticket(event: event, start_date: Date.new(2026, 12, 1), end_date: Date.new(2026, 12, 2))
+      current = create_ticket(event: event, days_allowed: [Date.new(2026, 12, 3)])
+      attrs = { user: user, group: group, event: event, ticket_type: "group" }
+      TicketItem.create!(**attrs, ticket: expired, status: "succeeded")
+      item = TicketItem.create!(**attrs, ticket: current, status: "pending")
+
+      assert_equal false, check.call
+      item.update!(status: "succeeded")
+      assert_equal true, check.call
+      item.update!(group_pass_revoked_at: Time.current)
+      assert_equal false, check.call
+    end
+  end
+
   test "email lookup requires group management and returns only matching members" do
     owner = create_user
     manager = create_user

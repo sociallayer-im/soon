@@ -39,6 +39,11 @@ Rails.application.configure do
       class: "TicketingSweeperJob",
       description: "Expire stale ticket reservations, confirming against Stripe first"
     },
+    ticket_waitlist: {
+      cron: "* * * * *",
+      class: "TicketWaitlistJob",
+      description: "Offer available paid tickets to waitlisted buyers"
+    },
     poll_auto_close: {
       cron: "*/5 * * * *",
       class: "PollAutoCloseJob",

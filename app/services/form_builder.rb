@@ -76,6 +76,11 @@ class FormBuilder
     end
   end
 
+  def self.missing_required_answers?(fields, answers)
+    values = Array(answers).to_h { |answer| [answer[:field_id].to_s, answer[:value]] }
+    fields.where(required: true, for_admin: false).pluck(:id).any? { |id| values[id.to_s].blank? }
+  end
+
   def self.attributes_for(field_params, index)
     # An unrecognised type degrades to a plain text box rather than failing the
     # whole save: the organizer would otherwise lose an entire form's edits to

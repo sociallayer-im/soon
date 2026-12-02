@@ -35,6 +35,9 @@ class HackathonBlueprint < Blueprinter::Base
     end
 
     # The registration event, in its list shape: enough for a sign-up button.
-    association :event, blueprint: EventBlueprint
+    association :event, blueprint: EventBlueprint do |hackathon, options|
+      event = hackathon.event
+      event if event && EventPolicy.new(options[:current_user], event).private_track_access?
+    end
   end
 end

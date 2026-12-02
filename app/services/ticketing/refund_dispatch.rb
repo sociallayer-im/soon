@@ -37,17 +37,23 @@ module Ticketing
       end
       return if first_attempt.nil?
 
+      stripe_result = nil
       reference = if item.payment_provider == "wechat"
         WechatPayGateway.create_refund(setting, item, refund)["refund_id"]
       else
-        StripeGateway.create_refund(setting, payment_intent: item.txhash, amount: refund.amount,
-          idempotency_key: "refund-#{refund.id}", metadata: { ticket_refund_id: refund.id }).id
+        stripe_result = StripeGateway.create_refund(setting, payment_intent: item.txhash, amount: refund.amount,
+          idempotency_key: "refund-#{refund.id}", metadata: { ticket_refund_id: refund.id })
+        stripe_result.id
       end
       return :uncertain if reference.blank?
 
       item.with_lock do
         refund.reload
         refund.update!(provider_ref: reference) if refund.status == "pending" && refund.provider_ref.blank?
+      end
+      if stripe_result
+        refund.apply_stripe_result!(stripe_result, source: "api")
+        return :failed if refund.reload.status == "failed"
       end
       :submitted
     rescue Stripe::StripeError, WechatPayGateway::Error => e

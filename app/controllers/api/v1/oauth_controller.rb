@@ -63,7 +63,8 @@ class Api::V1::OauthController < Api::BaseController
       # A trusted first-party client, or a repeat visit that adds no new scope,
       # needs no consent interaction. `trusted` is settable in the database
       # only, never through the API.
-      can_skip_consent: app.trusted? || (grant.present? && grant.covers?(scopes))
+      consent_disabled: oauth_consent_disabled?,
+      can_skip_consent: oauth_consent_disabled? || app.trusted? || (grant.present? && grant.covers?(scopes))
     }
   end
 
@@ -87,7 +88,7 @@ class Api::V1::OauthController < Api::BaseController
 
     validated_authorize_request!(app)
     scopes = requested_scopes
-    if params[:decision] == "trusted" && !app.trusted?
+    if params[:decision] == "trusted" && !app.trusted? && !oauth_consent_disabled?
       raise OauthError.new("consent_required", "This application requires consent", :forbidden)
     end
 
@@ -150,6 +151,10 @@ class Api::V1::OauthController < Api::BaseController
   end
 
   private
+
+  def oauth_consent_disabled?
+    ENV["OAUTH_CONSENT_DISABLED"] == "true"
+  end
 
   # --- grants -------------------------------------------------------------
 

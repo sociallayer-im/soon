@@ -6,6 +6,8 @@ class GroupInvite < ApplicationRecord
   belongs_to :badge, optional: true
   belongs_to :ticket, optional: true
 
+  before_validation :snapshot_ticket_tracks, on: :create, if: :ticket_id?
+
   # Must match Membership's role vocabulary exactly — an invite's role is passed
   # straight through to Group#add_member on acceptance, so any value valid here
   # but not there would silently fail to grant membership.
@@ -103,12 +105,18 @@ class GroupInvite < ApplicationRecord
 
   private
 
+  def snapshot_ticket_tracks
+    self.private_track_ids = ticket&.private_track_ids || []
+  end
+
   def grant_ticket!(user)
     item = TicketItem.create_with(status: "pending").find_or_create_by!(
       event_id: group.group_ticket_event_id, ticket_id: ticket_id,
       selector_type: receiver_address_type, selector_address: receiver_address,
-      ticket_type: "group", group_id: group_id, auth_type: "invite"
-    )
+      ticket_type: "group", group_id: group_id, auth_type: "invite", group_pass_revoked_at: nil
+    ) do |pass|
+      pass.private_track_grant_snapshot = private_track_ids
+    end
     item.update!(status: "succeeded", user_id: user.id) unless item.status == "succeeded"
   end
 end

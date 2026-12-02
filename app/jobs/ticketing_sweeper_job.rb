@@ -21,7 +21,12 @@ class TicketingSweeperJob < ApplicationJob
 
     TicketItem.where(status: "pending").where("reserved_until < ?", Time.current)
               .where.not(event_id: Event.where(status: "cancelling").select(:id)).find_each do |item|
-      sweep(item)
+      item.with_lock do
+        next unless item.status == "pending" && item.reserved_until && item.reserved_until < Time.current
+        next if item.event&.cancellation_started?
+
+        sweep(item)
+      end
     rescue => e
       Rails.error.report(e, handled: true, context: { ticket_item_id: item.id })
     end
@@ -43,6 +48,10 @@ class TicketingSweeperJob < ApplicationJob
   end
 
   def sweep(item)
+    if %w[stripe wechat].include?(item.payment_provider) && PrivateTrackPaymentClosureJob.close_if_ineligible(item)
+      return
+    end
+
     return sweep_wechat(item) if item.payment_provider == "wechat"
 
     if item.payment_provider == "stripe" && item.provider_ref.present?

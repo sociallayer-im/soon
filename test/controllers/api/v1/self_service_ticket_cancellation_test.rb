@@ -105,6 +105,24 @@ class SelfServiceTicketCancellationTest < ActionDispatch::IntegrationTest
     assert_includes email.text_part.body.decoded, @buyer.name
   end
 
+  test "a Stripe refund confirmed at submission settles immediately" do
+    @group.update!(self_service_ticket_refunds: true)
+    setting = default_stripe_setting_for(@ticket)
+    item = create_order(amount: 400, currency: "usd", txhash: "pi_test", payment_provider: "stripe",
+      stripe_setting_id: setting.id)
+    result = OpenStruct.new(id: "re_immediate", status: "succeeded", amount: 400, currency: "usd")
+
+    travel_to(@cutoff - 1.second) do
+      StripeGateway.stub(:create_refund, result) { cancel(item) }
+      assert_response :success
+      assert_equal "succeeded", json_response["status"]
+    end
+
+    assert_equal "refunded", item.reload.status
+    assert_equal "cancelled", @participant.reload.status
+    assert_equal "re_immediate", item.refunds.sole.provider_ref
+  end
+
   test "Stripe failure preserves the seat and a retry can settle after the cutoff exactly once" do
     @group.update!(self_service_ticket_refunds: true)
     setting = default_stripe_setting_for(@ticket)

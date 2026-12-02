@@ -11,6 +11,36 @@ class Api::V1::MembershipsController < Api::BaseController
                       blueprint: MembershipBlueprint, member_group_ids: member_group_ids
   end
 
+  # POST /api/v1/groups/:group_id/memberships/check
+  def check
+    response.headers["Cache-Control"] = "private, no-store"
+    authorize @group, :manage?
+
+    fields = %i[email phone].select { |field| params.key?(field) }
+    return render_error("provide exactly one of email or phone") unless fields.one?
+
+    field = fields.first
+    value = params[field]
+    return render_error("invalid #{field}") unless value.is_a?(String)
+
+    value = value.strip
+    if field == :email
+      return render_error("invalid email") unless value.bytesize <= 254 && value.match?(URI::MailTo::EMAIL_REGEXP)
+    else
+      value = PhoneNumber.normalize(value)
+      return render_error("invalid phone") unless value
+    end
+
+    user_ids = User.where(field => value).select(:id)
+    zone = @group.timezone == "Hongkong" ? "Asia/Hong_Kong" : @group.timezone
+    today = Time.current.in_time_zone(ActiveSupport::TimeZone[zone.presence || "UTC"] || "UTC").to_date
+    ticket_valid = TicketItem.active_group_passes(user_ids, @group.id).any? do |item|
+      item.ticket&.group_pass_covers_dates?(today..today)
+    end
+
+    render json: { member: @group.memberships.active.exists?(user_id: user_ids), ticket_valid: ticket_valid }
+  end
+
   # POST /api/v1/groups/:group_id/memberships/lookup_emails
   def lookup_emails
     authorize @group, :manage?

@@ -3,6 +3,7 @@ class Api::V1::EventRolesController < Api::BaseController
 
   # GET /api/v1/events/:event_id/event_roles
   def index
+    authorize @event, :show? if @event.track&.requires_private_pass?
     render json: EventRoleBlueprint.render(@event.event_roles)
   end
 

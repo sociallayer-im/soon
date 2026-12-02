@@ -11,6 +11,7 @@ class Event < ApplicationRecord
   has_many :event_roles, dependent: :destroy
   has_many :tickets, dependent: :destroy
   has_many :ticket_items, dependent: :destroy
+  has_many :ticket_waitlist_entries
   has_many :coupons, dependent: :destroy
 
   accepts_nested_attributes_for :coupons, allow_destroy: true
@@ -44,12 +45,25 @@ class Event < ApplicationRecord
     %w[closed cancelling cancelled archived].include?(status) || (end_time.present? && end_time <= Time.current)
   end
 
-  def participant_capacity_error
-    count = participant_count.to_i
+  def ticket_registration_open?
+    status.in?(["published", nil]) && !registration_closed?
+  end
+
+  def participant_capacity_error(excluding_participant: nil)
+    venue_capacity = venue&.capacity.to_i
+    return unless max_participant || venue_capacity.positive?
+
+    count = participant_count.to_i + ticket_review_seats(excluding_participant: excluding_participant)
     return "event is full" if max_participant && count >= max_participant
-    return "exceed venue capacity" if venue&.capacity.to_i > 0 && count >= venue.capacity
+    return "exceed venue capacity" if venue_capacity.positive? && count >= venue_capacity
 
     nil
+  end
+
+  def ticket_review_seats(excluding_participant: nil)
+    scope = ticket_items.awaiting_registration_approval
+    scope = scope.where.not(participants: { id: excluding_participant.id }) if excluding_participant
+    scope.distinct.count(:participant_id)
   end
 
   # Call while holding the event row lock. The same lock serializes seat
@@ -68,7 +82,7 @@ class Event < ApplicationRecord
       break unless participant
 
       participant.event = self
-      participant.transition!(:attending)
+      EventActivity.with_actor(source: "waitlist") { participant.transition!(:attending) }
       participant.notify_registration!(initiator: initiator)
       EventMailer.participant_approved(participant_id: participant.id).deliver_later
     end
@@ -132,6 +146,30 @@ class Event < ApplicationRecord
       "OR events.owner_id = :uid OR events.group_id IN (:managed)",
       uid: user&.id, managed: managed
     )
+  }
+
+  # Filter before pagination, using the same per-pass date rules as the detail
+  # policy. Only occurrences in tracks actually granted to the viewer are loaded.
+  scope :with_track_access, ->(user) {
+    relation = all
+    private_tracks = Track.private_tracks.select(:id)
+    public_events = relation.where("events.track_id IS NULL OR events.track_id NOT IN (?)", private_tracks)
+    if user.nil?
+      public_events
+    elsif user.platform_admin?
+      relation
+    else
+      managed_groups = user.memberships.where(role: %w[manager owner]).pluck(:group_id)
+      passes = TicketItem.active_group_passes(user.id, Group.select(:id))
+                         .with_private_track_grants.group_by(&:group_id)
+      track_ids = passes.values.flatten.flat_map(&:private_track_ids).uniq
+      eligible = relation.where(track_id: private_tracks.where(id: track_ids))
+                         .where.not(group_id: managed_groups)
+                         .except(:includes, :preload, :order).preload(:track, :group).filter_map do |event|
+        event.id if EventPolicy.new(user, event).private_track_access?(passes: passes.fetch(event.group_id, []), manager: false)
+      end
+      public_events.or(relation.where(group_id: managed_groups)).or(relation.where(id: eligible))
+    end
   }
 
   # The event's display zone: its own `timezone`, else the group's, else UTC.

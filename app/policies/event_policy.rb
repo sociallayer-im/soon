@@ -8,6 +8,7 @@ class EventPolicy < ApplicationPolicy
   # membership gate. It used to be, back when this value was called "private";
   # the rename to "unlisted" wasn't matched here until 2026-08-24.
   def show?
+    return false unless private_track_access?
     return owner?(record) || group_admin?(record.group) if %w[draft archived].include?(record.status)
     true
   end
@@ -18,7 +19,7 @@ class EventPolicy < ApplicationPolicy
   # bypasses that restriction so a member-only group can still run one event
   # open to everyone.
   def join?
-    return false if record.cancellation_started?
+    return false if record.cancellation_started? || !private_track_access?
 
     return true if owner?(record) || group_admin?(record.group)
     return true if record.visibility == "open_registration"
@@ -32,8 +33,9 @@ class EventPolicy < ApplicationPolicy
   end
 
   def group_pass_required?
-    record.group.can_join_event == "ticket" &&
-      record.visibility != "open_registration" && !record.group_ticket_event?
+    record.track&.requires_private_pass? ||
+      (record.group.can_join_event == "ticket" &&
+        record.visibility != "open_registration" && !record.group_ticket_event?)
   end
 
   def group_passes
@@ -42,7 +44,17 @@ class EventPolicy < ApplicationPolicy
     @group_passes ||= TicketItem.active_group_passes(user.id, record.group_id).to_a
   end
 
+  def private_track_access?(passes: nil, manager: nil)
+    return true unless record.track&.requires_private_pass?
+    return true if manager.nil? ? GroupPolicy.new(user, record.group).manage? : manager
+
+    (passes || group_passes).any? do |pass|
+      pass.private_track_ids.include?(record.track_id.to_s) && pass.check_permission(record)
+    end
+  end
+
   def group_pass_allows_join?
+    return private_track_access? if record.track&.requires_private_pass?
     return true unless group_pass_required?
     return true if owner?(record) || group_admin?(record.group)
 
@@ -54,6 +66,8 @@ class EventPolicy < ApplicationPolicy
   # create an event. Previously this only checked group_member?, so a group set
   # to "everyone" silently 403'd any non-member who the UI told could publish.
   def create?
+    return false unless private_track_access?
+
     case record.group.can_publish_event
     when "ticket" then group_admin?(record.group) || group_passes.any? { |pass| pass.check_permission(record) }
     when "everyone" then true
@@ -66,8 +80,20 @@ class EventPolicy < ApplicationPolicy
   # frontend's isEventOperator check. An earlier version gated this on
   # role: "manager", a value that has never existed in the data, which
   # silently revoked every co-host's edit access.
-  def update?  = owner?(record) || group_admin?(record.group) || event_co_host?(record)
+  def update?  = private_track_access? && (owner?(record) || group_admin?(record.group) || event_co_host?(record))
   def destroy? = owner?(record) || group_admin?(record.group)
+
+  def view_activity_history?
+    activity_history_categories.any?
+  end
+
+  def activity_history_categories
+    return [] unless user && private_track_access?
+    return %w[event registration ticket pricing order payment] if owner?(record) || group_admin?(record.group)
+    return %w[event registration] if event_co_host?(record)
+
+    []
+  end
 
   # Publishing a pending event is a group-manager review action — owning the
   # event does not let you approve it yourself.

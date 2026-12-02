@@ -7,6 +7,10 @@ class Api::V1::CommentsController < Api::BaseController
   # POST /api/v1/comments
   def create
     comment = Comment.new(comment_params.merge(user: current_user))
+    if comment.item_type == "Event" && comment.item.is_a?(Event) &&
+        !EventPolicy.new(current_user, comment.item).private_track_access?
+      return render_not_found
+    end
     if comment.save
       CommentMailer.feedback(comment_id: comment.id).deliver_later if comment.comment_type == "feedback"
       InboxNotice.for_comment(comment)
@@ -50,6 +54,10 @@ class Api::V1::CommentsController < Api::BaseController
     if params[:comment_type] == "recommendation" && current_user
       comments = comments.where.not(user_id: current_user.blocks.select(:target_user_id))
     end
+    private_events = Event.where(track_id: Track.private_tracks.select(:id))
+    accessible_events = private_events.with_track_access(current_user)
+    hidden_events = private_events.where.not(id: accessible_events.select(:id))
+    comments = comments.where("item_type IS DISTINCT FROM 'Event' OR item_id NOT IN (?)", hidden_events.select(:id))
     render_collection comments.order(created_at: :desc), blueprint: CommentBlueprint
   end
 

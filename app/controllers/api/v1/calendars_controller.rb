@@ -50,7 +50,7 @@ class Api::V1::CalendarsController < Api::BaseController
   private
 
   def render_group_feed(group)
-    events = group.events
+    events = group.events.with_track_access(nil)
       .includes(:place)
       .where(visibility: %w[normal open_registration], status: "published")
       .where("end_time IS NULL OR end_time > ?", 90.days.ago)
@@ -67,7 +67,7 @@ class Api::V1::CalendarsController < Api::BaseController
   # approval) and `cancelled`, so a cancelled event still exported a normal ICS
   # entry that a subscriber's calendar happily kept showing.
   def calendar_visible?(event)
-    Event.visible_to(nil).exists?(id: event.id)
+    Event.visible_to(nil).with_track_access(nil).exists?(id: event.id)
   end
 
   def send_calendar(ics, filename:)

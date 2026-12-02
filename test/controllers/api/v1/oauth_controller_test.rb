@@ -110,6 +110,31 @@ class Api::V1::OauthControllerTest < ActionDispatch::IntegrationTest
     assert_response :bad_request
   end
 
+  test "temporary consent setting allows automatic authorization for untrusted applications" do
+    previous = ENV["OAUTH_CONSENT_DISABLED"]
+    ENV["OAUTH_CONSENT_DISABLED"] = "true"
+    parameters = authorize_params(decision: "trusted")
+    headers = auth_headers(@user)
+
+    get "/api/v1/oauth/authorize", params: parameters, headers: headers
+    assert_response :success
+    assert_equal true, json_response["consent_disabled"]
+    assert_equal true, json_response["can_skip_consent"]
+    assert_equal false, json_response["trusted"]
+
+    post "/api/v1/oauth/authorize", params: parameters
+    assert_response :unauthorized
+
+    post "/api/v1/oauth/authorize", params: parameters.merge(redirect_uri: "https://example.net/callback"), headers: headers
+    assert_response :bad_request
+
+    post "/api/v1/oauth/authorize", params: parameters, headers: headers
+    assert_response :success
+    assert json_response["code"].present?
+  ensure
+    ENV["OAUTH_CONSENT_DISABLED"] = previous
+  end
+
   test "authorize_decision requires a signed-in user" do
     post "/api/v1/oauth/authorize", params: authorize_params(decision: "allow")
     assert_response :unauthorized

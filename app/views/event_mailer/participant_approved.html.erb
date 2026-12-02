@@ -1,7 +1,7 @@
-<h1 style="margin: 0 0 12px; font-size: 20px; color: #111827;">You're in! 🎉</h1>
+<h1 style="margin: 0 0 12px; font-size: 20px; color: #111827;"><%= @payment_pending ? "Application approved" : "You're in! 🎉" %></h1>
 <p style="margin: 0 0 16px; color: #4b5563;">
-  Your application to <strong><%= @event.title %></strong> was approved. We've attached a calendar
-  invite to this email.
+  Your application to <strong><%= @event.title %></strong> was approved.
+  <%= @payment_pending ? "Open the event to pay and confirm your registration." : "We've attached a calendar invite to this email." %>
 </p>
 
 <table role="presentation" cellpadding="0" cellspacing="0" style="width: 100%; margin: 0 0 16px;">
@@ -17,4 +17,4 @@
   <% end %>
 </table>
 
-<%= cta_button "View event", "#{MailerHelper::WEB_URL}/event/detail/#{@event.id}" %>
+<%= cta_button "View event", "#{MailerHelper::WEB_URL}/event/detail/#{@event.id}#{'?tab=tickets' if @payment_pending}" %>
