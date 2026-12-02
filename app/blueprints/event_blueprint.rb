@@ -8,7 +8,11 @@ class EventBlueprint < Blueprinter::Base
   fields :title, :start_time, :end_time, :timezone, :status, :visibility,
          :meeting_url, :external_url, :category, :kind, :tags, :pinned,
          :max_participant, :participant_count, :require_approval, :requirement_tags,
-         :image_url, :recurring_id, :form_id, :notes, :created_at, :city
+         :image_url, :recurring_id, :form_id, :notes, :created_at
+
+  field :city do |event|
+    event[:city] if event.has_attribute?(:city)
+  end
 
   # ticket_price is the cheapest normal-ticket WeChat fiat price, in fen.
   # Null means that price does not exist. has_non_wechat_price is true when
