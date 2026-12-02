@@ -23,6 +23,92 @@ class Api::V1::OauthControllerTest < ActionDispatch::IntegrationTest
     }.merge(overrides)
   end
 
+  test "WiConnect's standard login authorizes a signed-in user without a group membership" do
+    @client, = create_oauth_application(id: "3mz5yyvlmotv4", provider: "surf")
+    OauthConfig.stub(:provider, "surf") do
+      path = "/api/v1/oauth/authorize"
+      params = authorize_params(decision: "allow", state: "resume")
+      post path, params: params.merge(email: @user.email)
+      assert_response :unauthorized
+
+      post path, params: params, headers: auth_headers(@user)
+      assert_response :success
+      assert json_response["code"].present?
+      assert_equal "resume", json_response["state"]
+    end
+  end
+
+  test "Wi-Fi admission code is single use and cannot become an OAuth session" do
+    previous_enabled = ENV["WICONNECT_WIFI_ADMISSION_ENABLED"]
+    ENV["WICONNECT_WIFI_ADMISSION_ENABLED"] = "false"
+    previous_groups = ENV["SURF_GROUP_IDS"]
+    ENV["SURF_GROUP_IDS"] = "3mywjlvveoge2,3mz5yx5l5chbe"
+    callback = Api::V1::OauthController::WICONNECT_WIFI_CALLBACK
+    group = create_group(id: "3mywjlvveoge2", review_status: "approved")
+    membership = create_membership(group: group, user: @user)
+    @client, @secret = create_oauth_application(id: "3mz5yyvlmotv4", provider: "surf", redirect_uris: [callback])
+    OauthConfig.stub(:provider, "surf") do
+      params = authorize_params(redirect_uri: callback, state: "wifi-attempt")
+      get "/api/v1/oauth/authorize", params: params
+      assert_response :success
+      assert_equal false, json_response["wifi_admission"]
+      post "/api/v1/oauth/wifi_admission", params: params.merge(email: @user.email)
+      assert_response :forbidden
+
+      ENV["WICONNECT_WIFI_ADMISSION_ENABLED"] = "true"
+      get "/api/v1/oauth/authorize", params: params
+      assert_response :success
+      assert_equal true, json_response["wifi_admission"]
+      post "/api/v1/oauth/wifi_admission", params: params.merge(email: "missing@example.invalid")
+      assert_response :forbidden
+
+      assert_no_difference ["OauthGrant.count", "OauthRefreshToken.count"] do
+        post "/api/v1/oauth/wifi_admission", params: params.merge(email: @user.email)
+        assert_response :success
+        assert_equal %w[code redirect_uri state], json_response.keys.sort
+        redeem = { code: json_response.fetch("code"), redirect_uri: callback,
+          client_id: @client.client_id, client_secret: @secret, code_verifier: VERIFIER }
+
+        post "/api/v1/oauth/token", params: redeem.merge(grant_type: "authorization_code", code_verifier: "b" * 43)
+        assert_response :bad_request
+
+        post "/api/v1/oauth/token", params: redeem.merge(grant_type: "authorization_code")
+        assert_response :success
+        assert_equal %w[access_token expires_in scope token_type], json_response.keys.sort
+        assert_equal 60, json_response["expires_in"]
+        token_headers = { "Authorization" => "Bearer #{json_response.fetch("access_token")}" }
+        get "/api/v1/oauth/identity", params: { group_id: group.id }, headers: token_headers
+        assert_response :success
+        assert_equal [{ "id" => group.id, "expires_at" => nil }], json_response.dig("admission", "groups")
+        assert_equal %w[admission], json_response.keys
+        get "/api/v1/oauth/identity", params: { group_id: create_group.id }, headers: token_headers
+        assert_response :forbidden
+        get "/api/v1/oauth/userinfo", headers: token_headers
+        assert_response :forbidden
+        membership.update!(expires_at: 1.minute.ago)
+        get "/api/v1/oauth/identity", params: { group_id: group.id }, headers: token_headers
+        assert_response :success
+        assert_empty json_response.dig("admission", "groups")
+        membership.update!(expires_at: nil)
+        post "/api/v1/oauth/token", params: redeem.merge(grant_type: "authorization_code")
+        assert_response :bad_request
+      end
+
+      post "/api/v1/oauth/wifi_admission", params: params.merge(email: @user.email)
+      assert_response :success
+      code = json_response.fetch("code")
+      membership.update!(expires_at: 1.minute.ago)
+      post "/api/v1/oauth/token", params: {
+        grant_type: "authorization_code", code: code, redirect_uri: callback,
+        client_id: @client.client_id, client_secret: @secret, code_verifier: VERIFIER
+      }
+      assert_response :bad_request
+    end
+  ensure
+    ENV["WICONNECT_WIFI_ADMISSION_ENABLED"] = previous_enabled
+    ENV["SURF_GROUP_IDS"] = previous_groups
+  end
+
   # Runs consent + exchange and returns the parsed token response.
   def complete_flow(scope: "openid profile", user: @user)
     post "/api/v1/oauth/authorize", params: authorize_params(scope: scope, decision: "allow"),

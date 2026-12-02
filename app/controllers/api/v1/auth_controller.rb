@@ -79,9 +79,12 @@ class Api::V1::AuthController < Api::BaseController
     return render_error("invalid email") unless email.match?(URI::MailTo::EMAIL_REGEXP)
 
     context = params[:context] == BIND_CONTEXT ? BIND_CONTEXT : LOGIN_CONTEXT
-    # Only the latest code stays valid — invalidate any prior unused codes
-    # so an attacker can't stack many concurrently-guessable codes.
-    AuthCode.active.for_recipient(email).for_context(context).update_all(used_at: Time.current)
+    codes = AuthCode.for_recipient(email).for_context(context)
+    if context == BIND_CONTEXT
+      codes.active.update_all(used_at: Time.current)
+    elsif codes.where("created_at > ?", 1.hour.ago).count >= PHONE_CODE_HOURLY_LIMIT
+      return render_error("Too many code requests", status: :too_many_requests)
+    end
     code = AuthCode.create!(
       recipient: email, recipient_type: "email", context: context,
       code: generated_code
@@ -89,6 +92,14 @@ class Api::V1::AuthController < Api::BaseController
     # Sent synchronously so a delivery failure surfaces on this request.
     AuthMailer.login_code(email: email, code: code.code).deliver_now
     render json: { message: "Code sent" }
+  end
+
+  def login_code_status
+    phone = params[:phone].present?
+    recipient = phone ? normalized_phone : normalized_email
+    context = phone ? PHONE_LOGIN_CONTEXT : LOGIN_CONTEXT
+    response.headers["Cache-Control"] = "no-store"
+    render json: { active: AuthCode.active.for_recipient(recipient).for_context(context).exists? }
   end
 
   # POST /api/v1/auth/verify_code — signs in, creating the account on first login.
@@ -114,7 +125,7 @@ class Api::V1::AuthController < Api::BaseController
     return if rate_limited?(phone)
 
     context = params[:context] == BIND_PHONE_CONTEXT ? BIND_PHONE_CONTEXT : PHONE_LOGIN_CONTEXT
-    AuthCode.active.for_recipient(phone).for_context(context).update_all(used_at: Time.current)
+    AuthCode.active.for_recipient(phone).for_context(context).update_all(used_at: Time.current) if context == BIND_PHONE_CONTEXT
     code = AuthCode.create!(
       recipient: phone, recipient_type: "phone", context: context,
       code: generated_code
@@ -540,20 +551,19 @@ class Api::V1::AuthController < Api::BaseController
   # attempt against it, counting failures. Renders 401 and returns nil when the
   # attempt doesn't hold up; marks the code used and returns it when it does.
   def consume_code!(recipient:, context:, attempt:)
-    code = AuthCode.active.for_recipient(recipient).for_context(context).order(created_at: :desc).first
-    unless code
-      render json: { error: "Invalid or expired code" }, status: :unauthorized
-      return nil
+    matched = AuthCode.transaction do
+      codes = AuthCode.active.for_recipient(recipient).for_context(context).order(:id).lock.to_a
+      matches = codes.select { |code| ActiveSupport::SecurityUtils.secure_compare(code.code, attempt.to_s.upcase) }
+      if matches.any?
+        matches.each(&:mark_used!)
+        matches.first
+      else
+        codes.each(&:register_failed_attempt!)
+        nil
+      end
     end
-
-    unless ActiveSupport::SecurityUtils.secure_compare(code.code, attempt.to_s.upcase)
-      code.register_failed_attempt!
-      render json: { error: "Invalid or expired code" }, status: :unauthorized
-      return nil
-    end
-
-    code.mark_used!
-    code
+    render json: { error: "Invalid or expired code" }, status: :unauthorized unless matched
+    matched
   end
 
   # `merged` tells the caller its session just became a DIFFERENT account, so

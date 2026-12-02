@@ -12,7 +12,14 @@ class Api::V1::OauthController < Api::BaseController
   # RFC 6749 §5.1 makes these a MUST on any response carrying a token, and
   # RFC 6750 §5.3 repeats it for the resource endpoint. Without them a proxy or
   # a browser is entitled to keep a copy of somebody's access token.
-  before_action :forbid_caching, only: %i[token userinfo identity revoke]
+  before_action :forbid_caching, only: %i[token userinfo identity revoke wifi_admission]
+
+  rate_limit to: 10, within: 1.minute, only: :wifi_admission
+
+  WIFI_ADMISSION_SCOPE = "wifi:admission".freeze
+  WICONNECT_WIFI_CALLBACK = "https://wiconnect.diaodiao.ink/auth/surf/callback".freeze
+  WICONNECT_APPLICATION_ID = "3mz5yyvlmotv4".freeze
+  WICONNECT_GROUP_IDS = %w[3mywjlvveoge2 3mz5yx5l5chbe].freeze
 
   OauthError = Class.new(StandardError) do
     attr_reader :code, :status
@@ -61,6 +68,7 @@ class Api::V1::OauthController < Api::BaseController
       # Lets the screen offer one-click continue for scopes already granted.
       previously_granted: grant&.scopes || [],
       # Surf currently authorizes every enabled client without an extra prompt.
+      wifi_admission: wifi_admission_available?(app),
       can_skip_consent: true
     }
   end
@@ -101,6 +109,26 @@ class Api::V1::OauthController < Api::BaseController
     render json: { code: code, redirect_uri: params[:redirect_uri], state: params[:state] }
   end
 
+  # This code grants Wi-Fi admission only and is never exchanged for OAuth tokens.
+  def wifi_admission
+    app = validated_authorize_request!
+    raise OauthError.new("access_denied", "Wi-Fi admission is unavailable", :forbidden) unless wifi_admission_available?(app)
+
+    email = params[:email]
+    unless email.is_a?(String) && email.bytesize <= 254 && email.strip.match?(URI::MailTo::EMAIL_REGEXP)
+      raise OauthError.new("invalid_request", "Provide a valid email")
+    end
+
+    user = User.find_by(email: email, active: true)
+    if wifi_memberships(user).empty?
+      raise OauthError.new("access_denied", "Wi-Fi admission is unavailable", :forbidden)
+    end
+
+    record = OauthAuthorizationCode.issue(user: user, application: app, scopes: [WIFI_ADMISSION_SCOPE],
+      redirect_uri: params[:redirect_uri], code_challenge: params[:code_challenge])
+    render json: { code: record.plaintext_token, redirect_uri: record.redirect_uri, state: params[:state] }
+  end
+
   # POST /api/v1/oauth/token
   def token
     case params[:grant_type]
@@ -114,6 +142,8 @@ class Api::V1::OauthController < Api::BaseController
   # GET /api/v1/oauth/userinfo
   def userinfo
     at = access_token!
+    raise OauthError.new("insufficient_scope", "Admission tokens are limited to group queries", :forbidden) if at.scope?(WIFI_ADMISSION_SCOPE)
+
     render json: OauthClaims.new(at.user, at.scopes).to_h.merge(scope: at.scopes.join(" "))
   end
 
@@ -121,13 +151,15 @@ class Api::V1::OauthController < Api::BaseController
   # This reports facts; the consumer owns its network authorization policy.
   def identity
     at = access_token!
-    unless at.scope?("openid")
-      response.headers["WWW-Authenticate"] = 'Bearer error="insufficient_scope", scope="openid"'
-      raise OauthError.new("insufficient_scope", "openid scope is required", :forbidden)
-    end
     group_id = params[:group_id]
     if group_id.present? && (!group_id.is_a?(String) || !group_id.match?(/\A[a-zA-Z0-9_-]{1,80}\z/))
       raise OauthError.new("invalid_request", "group_id must be a single group ID")
+    end
+    return render_wifi_identity(at, group_id.presence) if at.scope?(WIFI_ADMISSION_SCOPE)
+
+    unless at.scope?("openid")
+      response.headers["WWW-Authenticate"] = 'Bearer error="insufficient_scope", scope="openid"'
+      raise OauthError.new("insufficient_scope", "openid scope is required", :forbidden)
     end
     if group_id.present? && !at.scope?("groups:read")
       response.headers["WWW-Authenticate"] = 'Bearer error="insufficient_scope", scope="groups:read"'
@@ -157,6 +189,59 @@ class Api::V1::OauthController < Api::BaseController
 
   private
 
+  def wiconnect_application?(app)
+    app.provider == "surf" && app.id.to_s == WICONNECT_APPLICATION_ID
+  end
+
+  def wifi_admission_enabled?
+    ENV["WICONNECT_WIFI_ADMISSION_ENABLED"] == "true"
+  end
+
+  def wifi_admission_available?(app)
+    wifi_admission_enabled? && wiconnect_application?(app) && app.confidential? &&
+      params[:redirect_uri] == WICONNECT_WIFI_CALLBACK &&
+      params[:state].is_a?(String) && params[:state].present? && params[:state].bytesize <= 512
+  end
+
+  def wifi_memberships(user)
+    return [] unless user&.active?
+
+    user.memberships.active.joins(:group)
+      .where(group_id: WICONNECT_GROUP_IDS, role: %w[owner manager member])
+      .where(groups: { active: true, review_status: "approved" }).to_a
+  end
+
+  def redeem_wifi_admission(app, record)
+    unless wifi_admission_enabled? && wiconnect_application?(app) && app.confidential? && app.status == "active" &&
+        record&.application_id == app.id && record.scopes == [WIFI_ADMISSION_SCOPE] &&
+        record.redirect_uri == WICONNECT_WIFI_CALLBACK && record.redirect_uri == params[:redirect_uri] &&
+        record.pkce_valid?(params[:code_verifier])
+      raise OauthError.new("invalid_grant", "Invalid Wi-Fi admission code")
+    end
+
+    access = OauthAuthorizationCode.transaction do
+      if wifi_memberships(record.user).empty? || OauthAuthorizationCode.unused.where(id: record.id).update_all(used_at: Time.current).zero?
+        raise OauthError.new("invalid_grant", "Invalid Wi-Fi admission code")
+      end
+
+      OauthAccessToken.create!(user: record.user, oauth_application: app, scopes: [WIFI_ADMISSION_SCOPE], expires_at: 1.minute.from_now)
+    end
+
+    render json: { access_token: access.plaintext_token, token_type: "Bearer", expires_in: 60,
+      scope: WIFI_ADMISSION_SCOPE }
+  end
+
+  def render_wifi_identity(token, group_id)
+    unless wifi_admission_enabled? && wiconnect_application?(token.oauth_application) && (group_id.nil? || WICONNECT_GROUP_IDS.include?(group_id))
+      raise OauthError.new("insufficient_scope", "Admission tokens are limited to group queries", :forbidden)
+    end
+
+    memberships = wifi_memberships(token.user)
+    memberships.select! { |membership| membership.group_id == group_id } if group_id
+    render json: { admission: { issuer: OauthConfig.issuer,
+      groups: memberships.map { |m| { id: m.group_id, expires_at: m.expires_at&.to_i } } } }
+  end
+
   # --- grants -------------------------------------------------------------
 
   def authorization_code_grant
@@ -166,6 +251,7 @@ class Api::V1::OauthController < Api::BaseController
     record = OauthAuthorizationCode.find_by_token(params[:code])
     raise OauthError.new("invalid_grant", "Invalid or expired authorization code") if record.nil?
     raise OauthError.new("invalid_grant", "Authorization code was issued to another client") unless record.application_id == app.id
+    return redeem_wifi_admission(app, record) if record.scopes.include?(WIFI_ADMISSION_SCOPE)
 
     # Atomic claim. Two simultaneous exchanges of the same code both reach this
     # line; exactly one UPDATE matches a row with used_at IS NULL, so exactly

@@ -19,9 +19,12 @@ class SafeImageUpload
     image = image.thumbnail_image(1024, height: 1024, size: :down)
     bytes = image.jpegsave_buffer(Q: 85, strip: true, background: [255, 255, 255])
     raise InvalidImage, "图片内容过大，请压缩后重试。" if bytes.bytesize > 1.megabyte
-    WechatContentSafety.check_image!(bytes)
+    safety_enabled = WechatContentSafety.enabled?
+    WechatContentSafety.check_image!(bytes) if safety_enabled
     url = ObjectStore.upload(io: StringIO.new(bytes), content_type: "image/jpeg")
-    ContentSafetyImage.create_or_find_by!(url: url) { |row| row.sha256 = Digest::SHA256.hexdigest(bytes) }
+    if safety_enabled
+      ContentSafetyImage.create_or_find_by!(url: url) { |row| row.sha256 = Digest::SHA256.hexdigest(bytes) }
+    end
     url
   rescue Vips::Error
     raise InvalidImage, "图片无法读取，请重新选择 JPG、PNG 或静态 WebP 图片。"

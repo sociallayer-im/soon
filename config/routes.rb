@@ -30,6 +30,7 @@ Rails.application.routes.draw do
   namespace :api do
     namespace :v1 do
       # Auth (no JWT required, except bind_email)
+      post "auth/login_code_status", to: "auth#login_code_status"
       post "auth/request_code",   to: "auth#request_code"
       post "auth/verify_code",    to: "auth#verify_code"
       # CN only — both 404 unless PHONE_LOGIN_ENABLED=true.
@@ -53,6 +54,7 @@ Rails.application.routes.draw do
       # token, not by a sola session, so OauthController skips authenticate!.
       get  "oauth/authorize", to: "oauth#authorize_info"
       post "oauth/authorize", to: "oauth#authorize_decision"
+      post "oauth/wifi_admission", to: "oauth#wifi_admission"
       post "oauth/token",     to: "oauth#token"
       # OIDC Core §5.3.1 requires UserInfo to answer on both verbs — a client
       # that sends the token in a form body rather than a header needs POST.

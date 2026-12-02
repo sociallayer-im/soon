@@ -620,7 +620,7 @@ class Api::V1::EventsControllerTest < ActionDispatch::IntegrationTest
                                                  stripe_setting_id: outsider_key.id }] }]
     }, headers: auth_headers(owner)
     assert_response :unprocessable_entity
-    assert_match "belong to the event owner", json_response["error"]
+    assert_match "unavailable for this event", json_response["error"]
   end
 
   test "create rolls the whole event back when an inline ticket is invalid" do

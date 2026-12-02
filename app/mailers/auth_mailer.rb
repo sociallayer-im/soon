@@ -4,6 +4,6 @@ class AuthMailer < ApplicationMailer
   def login_code(email:, code:)
     @code = code
     @expiry_minutes = (AuthCode::EXPIRY / 60).to_i
-    mail(to: email, subject: "Your #{BRAND_NAME} sign-in code")
+    mail(to: email, subject: "#{code} · Your #{BRAND_NAME} sign-in code")
   end
 end

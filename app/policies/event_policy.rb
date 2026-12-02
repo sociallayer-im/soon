@@ -53,6 +53,17 @@ class EventPolicy < ApplicationPolicy
   # event does not let you approve it yourself.
   def approve? = group_admin?(record.group)
 
+  # The existing muShenzhen account is shared only within this group and
+  # only with its active managers and owners.
+  def selectable_stripe_settings
+    settings = StripeSetting.where(user_id: record.owner_id)
+    if record.group_id == "3mywjlvveoge2" && group_admin?(record.group)
+      shared = StripeSetting.where(id: "3n32fr5ve6m3q", status: "active", mode: "live")
+      settings = settings.or(shared)
+    end
+    settings
+  end
+
   private
 
   # The roles that grant edit access. A whitelist rather than `where.not

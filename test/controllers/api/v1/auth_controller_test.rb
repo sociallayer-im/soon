@@ -48,14 +48,17 @@ class Api::V1::AuthControllerTest < ActionDispatch::IntegrationTest
     assert_equal "Code sent", json_response["message"]
   end
 
-  test "request_code invalidates prior unused codes so only the latest is valid" do
+  test "request_code keeps both login codes valid" do
     user = create_user
     post "/api/v1/auth/request_code", params: { email: user.email }
     first = AuthCode.for_recipient(user.email).order(:created_at).last
     post "/api/v1/auth/request_code", params: { email: user.email }
 
-    assert first.reload.used?, "the earlier code should be invalidated"
-    assert_equal 1, AuthCode.active.for_recipient(user.email).count
+    assert_not first.reload.used?
+    assert_equal 2, AuthCode.active.for_recipient(user.email).count
+    post "/api/v1/auth/verify_code", params: { email: user.email, code: first.code }
+    assert_response :success
+    assert first.reload.used?
   end
 
   test "verify_code burns the code after too many wrong attempts" do

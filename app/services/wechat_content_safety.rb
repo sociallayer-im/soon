@@ -4,6 +4,10 @@ class WechatContentSafety
   class RejectedImage < StandardError; end
   class Unavailable < StandardError; end
 
+  def self.enabled?
+    ENV.fetch("WECHAT_CONTENT_SAFETY_ENABLED", "true") != "false"
+  end
+
   def self.check!(user:, content:, scene: 2)
     return if content.blank?
     client, token, key = gateway

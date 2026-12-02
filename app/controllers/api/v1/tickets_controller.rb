@@ -931,17 +931,13 @@ class Api::V1::TicketsController < Api::BaseController
     )
   end
 
-  # Money always lands in the event owner's account (decision #5): whoever is
-  # editing — owner, co-host, group manager — a stripe payment method may only
-  # reference one of the EVENT OWNER's keys. Without this, any editor could
-  # silently point ticket revenue at their own Stripe account.
   def stripe_setting_rejected?(event)
     ids = Array(ticket_params[:payment_methods_attributes]).filter_map { |pm| pm[:stripe_setting_id].presence }
     return false if ids.empty?
 
-    owned = StripeSetting.where(id: ids.uniq, user_id: event.owner_id).pluck(:id)
-    if (ids.uniq - owned).any?
-      render_error("stripe key must belong to the event owner")
+    allowed = EventPolicy.new(current_user, event).selectable_stripe_settings.where(id: ids).pluck(:id)
+    if (ids.uniq - allowed).any?
+      render_error("stripe key is unavailable for this event")
       return true
     end
     false

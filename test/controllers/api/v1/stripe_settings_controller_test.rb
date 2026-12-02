@@ -107,6 +107,43 @@ class Api::V1::StripeSettingsControllerTest < ActionDispatch::IntegrationTest
     assert_response :forbidden
   end
 
+  test "muShenzhen managers can select themu without changing existing order accounts" do
+    group = create_group(id: "3mywjlvveoge2", owner: @user)
+    owner = create_user
+    event = create_event(group: group, owner: owner)
+    StripeSetting.create!(id: "3n32fr5ve6m3q", user: @user, name: "themu", secret_key: "sk_live_shared")
+    original = StripeSetting.create!(user: owner, name: "Original", secret_key: "sk_live_original")
+    ticket = create_ticket(event: event)
+    method = ticket.payment_methods.create!(chain: "stripe", kind: "fiat", price: 2500, stripe_setting_id: original.id)
+    order = TicketItem.create!(ticket: ticket, event: event, user: create_user, ticket_type: "event",
+      status: "succeeded", amount: 2500, payment_provider: "stripe", stripe_setting_id: original.id)
+
+    get "/api/v1/stripe_settings/for_event", params: { event_id: event.id }, headers: auth_headers(owner)
+    assert_response :success
+    assert_equal ["Original"], json_response.map { |setting| setting["name"] }
+
+    manager = create_user
+    create_membership(user: manager, group: group, role: "manager")
+    get "/api/v1/stripe_settings/for_event", params: { event_id: event.id }, headers: auth_headers(manager)
+    assert_response :success
+    assert_includes json_response.map { |setting| setting["name"] }, "themu"
+    assert_not_includes response.body, "sk_live_shared"
+
+    path = "/api/v1/events/#{event.id}/tickets/#{ticket.id}"
+    params = { ticket: { payment_methods_attributes: [{ id: method.id, stripe_setting_id: "3n32fr5ve6m3q" }] } }
+    patch path, params: params, headers: auth_headers(owner)
+    assert_response :unprocessable_entity
+    patch path, params: params, headers: auth_headers(manager)
+    assert_response :success
+    assert_equal "3n32fr5ve6m3q", method.reload.stripe_setting_id
+    assert_equal original.id, order.reload.stripe_setting_id
+
+    other_event = create_event(group: create_group(owner: manager), owner: manager)
+    get "/api/v1/stripe_settings/for_event", params: { event_id: other_event.id }, headers: auth_headers(manager)
+    assert_response :success
+    assert_empty json_response
+  end
+
   test "key rotation is blocked while orders are in flight (rename stays allowed)" do
     setting = StripeSetting.create!(user: @user, name: "K", secret_key: "sk_live_a")
     group = create_group(owner: @user)

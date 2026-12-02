@@ -171,7 +171,7 @@ class Api::V1::TicketsControllerTest < ActionDispatch::IntegrationTest
                           payment_methods_attributes: [{ chain: "stripe", kind: "fiat", price: 2500, stripe_setting_id: foreign.id }] } },
       headers: auth_headers(interloper)
     assert_response :unprocessable_entity
-    assert_match "belong to the event owner", json_response["error"]
+    assert_match "unavailable for this event", json_response["error"]
 
     # The same price is fine on a crypto method — the floor is card-only.
     post "/api/v1/events/#{@event.id}/tickets",

@@ -4,6 +4,8 @@ module ContentSafetyGate
   private
 
   def safe_text_submission?(attrs, scene:, previous: nil)
+    return true unless WechatContentSafety.enabled?
+
     text = attrs.to_h.slice("title", "content", "description", "name", "after_signup", "signup_message", "notes", "tags", "requirement_tags").values.compact.join("\n")
     WechatContentSafety.check!(user: current_user, content: text, scene: scene)
     ContentImageReferences.check!(attrs, previous: previous)
