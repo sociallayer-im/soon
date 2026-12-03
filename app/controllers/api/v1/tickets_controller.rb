@@ -174,14 +174,14 @@ class Api::V1::TicketsController < Api::BaseController
     @ticket.lock!
     inventory_reserved = !@ticket.quantity.nil?
 
-    # Buying a ticket does not skip the door: an event that requires approval,
-    # carries an application form, or sells a need_approval ticket puts the
-    # buyer in "pending" until a manager approves them. rsvp used to hardcode
+    # Buying a ticket does not skip the door: an event that requires approval
+    # or sells a need_approval ticket puts the buyer in "pending" until a
+    # manager approves them. An application form alone does not. rsvp used to hardcode
     # "attending", so paying bypassed approval entirely — while the free join
     # path (participants#create) honoured it.
     is_manager = current_user.memberships.exists?(group: @event.group, role: %w[manager owner])
     needs_approval = !is_manager &&
-      (@event.require_approval || @event.form_id.present? || @ticket.need_approval)
+      (@event.require_approval || @ticket.need_approval)
     new_status = needs_approval ? "pending" : "attending"
 
     # A withdrawn (soft-deleted) participant is reused rather than re-inserted
@@ -239,7 +239,7 @@ class Api::V1::TicketsController < Api::BaseController
         amount: ticket_item.amount, currency: ticket_item.currency,
         provider: ticket_item.payment_provider, ticket_id: ticket_item.ticket_id)
       consume_coupon!(ticket_item)
-      save_form_submission! if @event.form_id && (params[:answers].present? || participant.status == "pending")
+      save_form_submission!(participant) if @event.form_id && (params[:answers].present? || participant.status == "pending")
       # payment_status is a summary of the orders, never set by hand:
       # confirm_payment! refreshes it for a settled order, so only an order
       # still awaiting payment needs the explicit call.
@@ -993,9 +993,11 @@ class Api::V1::TicketsController < Api::BaseController
       discount_value: ticket_item.discount_value)
   end
 
-  def save_form_submission!
+  def save_form_submission!(participant)
     submission = FormSubmission.find_or_initialize_by(form_id: @event.form_id, user_id: current_user.id)
-    submission.status = "pending"
+    # Pending only while the participant awaits review (require_approval or a
+    # need_approval ticket); otherwise the answers are already final.
+    submission.status = participant.status == "pending" ? "pending" : "approved"
     submission.submitted_at = Time.current
     submission.save!
     field_ids = @event.form.form_fields.where(for_admin: false).pluck(:id)
@@ -1076,7 +1078,7 @@ class Api::V1::TicketsController < Api::BaseController
   end
 
   # rsvp puts a participant into "pending" until a manager approves them
-  # (event.require_approval / form_id / ticket.need_approval), but that used
+  # (event.require_approval / ticket.need_approval), but that used
   # to only affect seat counting — the TicketItem it built was payable right
   # away, so a buyer could pay via any rail before ever being approved. This
   # is the shared gate the three payment endpoints (checkout_session,

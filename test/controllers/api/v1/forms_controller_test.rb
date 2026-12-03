@@ -23,13 +23,18 @@ class Api::V1::FormsControllerTest < ActionDispatch::IntegrationTest
     assert_equal 1, @event.form.form_fields.count
   end
 
-  test "save_event_form forces require_approval to true as a side effect" do
+  test "save_event_form leaves require_approval alone (a form does not imply approval)" do
     assert_not @event.require_approval
 
     post "/api/v1/events/#{@event.id}/form",
       params: { title: "RSVP", fields: [] }, headers: auth_headers(@owner), as: :json
     assert_response :success
-    assert @event.reload.require_approval
+    assert_not @event.reload.require_approval
+
+    @event.update!(require_approval: true)
+    post "/api/v1/events/#{@event.id}/form",
+      params: { title: "RSVP", fields: [] }, headers: auth_headers(@owner), as: :json
+    assert @event.reload.require_approval, "nor does saving a form turn approval off"
   end
 
   test "save_event_form reuses the existing form on a second call (upsert)" do
@@ -103,6 +108,7 @@ class Api::V1::FormsControllerTest < ActionDispatch::IntegrationTest
   # ---- editing my own application ----
 
   test "an applicant under review can correct their answers" do
+    @event.update!(require_approval: true)
     applicant = create_user
     post "/api/v1/events/#{@event.id}/form",
       params: { title: "RSVP", fields: [{ label: "Why?", required: true }] },
@@ -127,6 +133,7 @@ class Api::V1::FormsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "editing is refused once the organizer has decided" do
+    @event.update!(require_approval: true)
     applicant = create_user
     post "/api/v1/events/#{@event.id}/form",
       params: { title: "RSVP", fields: [{ label: "Why?" }] },
@@ -174,6 +181,25 @@ class Api::V1::FormsControllerTest < ActionDispatch::IntegrationTest
       headers: auth_headers(applicant), as: :json
     assert_response :unprocessable_entity
     assert_match "Why?", json_response["error"]
+  end
+
+  test "without approval an attendee can correct their answers, which stay final" do
+    attendee = create_user
+    post "/api/v1/events/#{@event.id}/form",
+      params: { title: "RSVP", fields: [{ label: "T-shirt size", required: true }] },
+      headers: auth_headers(@owner), as: :json
+    field = @event.reload.form.form_fields.first
+
+    post "/api/v1/events/#{@event.id}/participants",
+      params: { form_answers: [{ field_id: field.id, value: "M" }] }, headers: auth_headers(attendee), as: :json
+    assert_equal "attending", json_response["status"]
+
+    patch "/api/v1/events/#{@event.id}/form/submission",
+      params: { form_answers: [{ field_id: field.id, value: "L" }] }, headers: auth_headers(attendee), as: :json
+    assert_response :success
+    submission = FormSubmission.find_by(form_id: @event.form_id, user_id: attendee.id)
+    assert_equal ["L"], submission.form_answers.map(&:value)
+    assert_equal "approved", submission.status, "an edit must not put a no-approval attendee back under review"
   end
 
   test "my_submission reads back my own answers without me knowing my user id" do

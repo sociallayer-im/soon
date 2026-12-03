@@ -65,6 +65,42 @@ class Api::V1::TicketsControllerTest < ActionDispatch::IntegrationTest
     assert_equal 0, json_response["ticket_item"]["amount"]
   end
 
+  test "rsvp with an application form but no approval admits the buyer and keeps the answers" do
+    ticket = create_ticket(event: @event)
+    buyer = create_user
+    form = create_form
+    field = create_form_field(form: form, required: true, for_admin: false)
+    @event.update!(form_id: form.id)
+
+    post "/api/v1/events/#{@event.id}/tickets/#{ticket.id}/rsvp",
+      params: { answers: [{ field_id: field.id, value: "XL" }] }, headers: auth_headers(buyer)
+    assert_response :success
+    assert_equal "attending", json_response["participant"]["status"]
+    submission = FormSubmission.find_by(form_id: form.id, user_id: buyer.id)
+    assert_equal "approved", submission.status
+    assert_equal ["XL"], submission.form_answers.map(&:value)
+
+    # Required questions are still enforced without approval.
+    other = create_user
+    post "/api/v1/events/#{@event.id}/tickets/#{ticket.id}/rsvp", headers: auth_headers(other)
+    assert_response :unprocessable_entity
+  end
+
+  test "rsvp with an application form and require_approval stays pending" do
+    @event.update!(require_approval: true)
+    ticket = create_ticket(event: @event)
+    buyer = create_user
+    form = create_form
+    field = create_form_field(form: form)
+    @event.update!(form_id: form.id)
+
+    post "/api/v1/events/#{@event.id}/tickets/#{ticket.id}/rsvp",
+      params: { answers: [{ field_id: field.id, value: "pls" }] }, headers: auth_headers(buyer)
+    assert_response :success
+    assert_equal "pending", json_response["participant"]["status"]
+    assert_equal "pending", FormSubmission.find_by(form_id: form.id, user_id: buyer.id).status
+  end
+
   test "rsvp rolls back atomically when a later step fails after the ticket_item saved" do
     ticket = create_ticket(event: @event, quantity: 1)
     buyer = create_user

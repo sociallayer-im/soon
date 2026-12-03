@@ -26,7 +26,8 @@ class Api::V1::FormsController < Api::BaseController
     ActiveRecord::Base.transaction do
       form.save!
       @event.update_column(:form_id, form.id) unless @event.form_id == form.id
-      @event.update_column(:require_approval, true) unless @event.require_approval
+      # An application form no longer implies approval: collecting answers and
+      # reviewing applicants are separate choices (event.require_approval).
 
       FormBuilder.apply_fields!(form, params[:fields])
     end
@@ -98,16 +99,20 @@ class Api::V1::FormsController < Api::BaseController
   # which refuses anyone who is already participating, so every save came back
   # "User can only participate once per event" and the answers never changed.
   #
-  # Only while the application is still pending: once the organizer has decided,
-  # those answers are what they decided on, and editing them underneath would
-  # leave an approval attached to something nobody read. Withdrawing and
-  # applying again is the path after that, and it is honest about what it does.
+  # On an event that requires approval, only while the application is still
+  # pending: once the organizer has decided, those answers are what they decided
+  # on, and editing them underneath would leave an approval attached to
+  # something nobody read. Withdrawing and applying again is the path after
+  # that. On an event without approval nobody reviews the answers, so an
+  # attending or waitlisted participant may correct them at any time.
   def update_submission
     return render_not_found unless @event.form
 
     participant = @event.participants.find_by(user_id: current_user.id)
     return render_error("you have not applied to this event") if participant.nil? || participant.cancelled?
-    unless participant.status == "pending"
+    editable = participant.status == "pending" ||
+               (!@event.require_approval && %w[attending waitlisted].include?(participant.status))
+    unless editable
       return render_error("your application has already been reviewed and can no longer be edited")
     end
 
@@ -117,7 +122,7 @@ class Api::V1::FormsController < Api::BaseController
 
     submission = @event.form.form_submissions.find_or_initialize_by(user_id: current_user.id)
     ActiveRecord::Base.transaction do
-      submission.status = "pending"
+      submission.status = participant.status == "pending" ? "pending" : "approved"
       submission.submitted_at = Time.current
       submission.save!
       FormBuilder.record_answers!(submission, answers, @event.form.form_fields.pluck(:id))

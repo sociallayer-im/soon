@@ -79,7 +79,9 @@ class Api::V1::ParticipantsController < Api::BaseController
       status = params.dig(:participant, :status) || "attending"
       return render_error("invalid registration status") unless %w[attending pending maybe].include?(status)
 
-      status = "pending" if (@event.require_approval || @event.form_id.present?) && !is_manager
+      # Only require_approval puts a join up for review. An application form
+      # just collects answers; it does not imply approval on its own.
+      status = "pending" if @event.require_approval && !is_manager
 
       existing = @event.participants.find_by(user_id: current_user.id)
       # Re-joining after withdrawing REUSES the soft-deleted row — (user_id,
@@ -144,7 +146,9 @@ class Api::V1::ParticipantsController < Api::BaseController
         end
 
         if submission
-          submission.status = "pending"
+          # Answers only await review when the participant does; on an event
+          # without approval nobody will ever decide them, so they are final.
+          submission.status = participant.status == "pending" ? "pending" : "approved"
           submission.save!
           if params[:form_answers].present?
             FormBuilder.record_answers!(submission, params[:form_answers],
@@ -189,9 +193,15 @@ class Api::V1::ParticipantsController < Api::BaseController
       was_seated = participant.seated?
       if new_status == "attending" && !was_seated
         return render_error("registration is closed") if @event.registration_closed?
+        # Now that a form no longer forces approval, re-joining through here
+        # must not skip its required questions: those are answered via create
+        # (or the ticket rsvp), which records the submission this checks for.
+        if application_form_unanswered?
+          return render_error("submit the application form to register")
+        end
         authorize @event, :join? if @event.group.can_join_event == "ticket"
         if @event.waitlist_enabled?
-          if @event.require_approval || @event.form_id.present?
+          if @event.require_approval
             return render_error("registration requires approval; submit an application")
           end
           authorize @event, :join? unless @event.group.can_join_event == "ticket"
@@ -396,6 +406,15 @@ class Api::V1::ParticipantsController < Api::BaseController
   end
 
   private
+
+  # True when the event's form has required questions this user never
+  # submitted answers to.
+  def application_form_unanswered?
+    return false unless @event.form_id
+    return false unless @event.form.form_fields.where(required: true, for_admin: false).exists?
+
+    !FormSubmission.where(form_id: @event.form_id, user_id: current_user.id).where.not(submitted_at: nil).exists?
+  end
 
   # The approval decision lives on the participant; the application form's
   # submission carried its own status that nobody ever advanced, so a decided

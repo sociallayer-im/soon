@@ -57,17 +57,58 @@ class Api::V1::ParticipantsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "attending", json_response["status"]
   end
 
-  test "create is pending when the event has a form attached" do
+  test "a form without require_approval admits directly and stores the answers as final" do
     owner = create_user
     attendee = create_user
     group = create_group(owner: owner)
     event = create_event(group: group, owner: owner)
     form = create_form
+    field = create_form_field(form: form, required: true, for_admin: false)
     event.update_column(:form_id, form.id)
 
-    post "/api/v1/events/#{event.id}/participants", headers: auth_headers(attendee)
+    post "/api/v1/events/#{event.id}/participants",
+      params: { form_answers: [{ field_id: field.id, value: "vegetarian" }] }, headers: auth_headers(attendee)
+    assert_response :created
+    assert_equal "attending", json_response["status"]
+    assert_equal 1, event.reload.participant_count
+
+    submission = FormSubmission.find_by(form_id: form.id, user_id: attendee.id)
+    assert submission, "answers are still recorded"
+    assert_equal "approved", submission.status, "nobody will review them, so they must not sit as pending"
+    assert_equal ["vegetarian"], submission.form_answers.map(&:value)
+  end
+
+  test "a form with require_approval still puts the applicant up for review" do
+    owner = create_user
+    attendee = create_user
+    group = create_group(owner: owner)
+    event = create_event(group: group, owner: owner, require_approval: true)
+    form = create_form
+    field = create_form_field(form: form)
+    event.update_column(:form_id, form.id)
+
+    post "/api/v1/events/#{event.id}/participants",
+      params: { form_answers: [{ field_id: field.id, value: "pick me" }] }, headers: auth_headers(attendee)
     assert_response :created
     assert_equal "pending", json_response["status"]
+    assert_equal "pending", FormSubmission.find_by(form_id: form.id, user_id: attendee.id).status
+  end
+
+  test "re-joining through update cannot skip a form's required questions" do
+    owner = create_user
+    attendee = create_user
+    group = create_group(owner: owner)
+    event = create_event(group: group, owner: owner)
+    form = create_form
+    create_form_field(form: form, required: true, for_admin: false)
+    event.update_column(:form_id, form.id)
+    participant = create_participant(event: event, user: attendee, status: "cancelled")
+
+    patch "/api/v1/events/#{event.id}/participants/#{participant.id}",
+      params: { participant: { status: "attending" } }, headers: auth_headers(attendee)
+    assert_response :unprocessable_entity
+    assert_match "application form", json_response["error"]
+    assert_equal "cancelled", participant.reload.status
   end
 
   test "create rejects join when a required form field is missing" do
@@ -141,7 +182,7 @@ class Api::V1::ParticipantsControllerTest < ActionDispatch::IntegrationTest
     owner = create_user
     applicant = create_user
     group = create_group(owner: owner)
-    event = create_event(group: group, owner: owner)
+    event = create_event(group: group, owner: owner, require_approval: true)
     form = create_form(created_by_id: owner.id)
     field = create_form_field(form: form)
     event.update!(form_id: form.id)
@@ -170,7 +211,7 @@ class Api::V1::ParticipantsControllerTest < ActionDispatch::IntegrationTest
     owner = create_user
     applicant = create_user
     group = create_group(owner: owner)
-    event = create_event(group: group, owner: owner)
+    event = create_event(group: group, owner: owner, require_approval: true)
     # No REQUIRED fields, so an application may legitimately carry no answers.
     form = create_form(created_by_id: owner.id)
     create_form_field(form: form, required: false)
@@ -626,7 +667,7 @@ class Api::V1::ParticipantsControllerTest < ActionDispatch::IntegrationTest
     owner = create_user
     applicant = create_user
     group = create_group(owner: owner)
-    event = create_event(group: group, owner: owner)
+    event = create_event(group: group, owner: owner, require_approval: true)
     form = create_form
     field = create_form_field(form: form, required: true, for_admin: false)
     event.update!(form_id: form.id)
