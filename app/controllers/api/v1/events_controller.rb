@@ -109,6 +109,13 @@ class Api::V1::EventsController < Api::BaseController
     managed = current_user.memberships.where(role: %w[manager owner]).select(:group_id)
     scope = Event.includes(:group, :place, :venue, :owner, :track, tickets: :payment_methods)
                  .where(status: "pending", group_id: managed).order(:start_time)
+    # ?group_id= (TSID or handle) narrows the inbox to one community — the
+    # community page's "Pending Requests" button. Still intersected with the
+    # caller's managed groups, so naming someone else's group yields nothing.
+    if params[:group_id].present?
+      group = Group.find_by(id: params[:group_id]) || Group.find_by(name: params[:group_id])
+      scope = scope.where(group_id: group&.id)
+    end
     render_collection scope, blueprint: EventBlueprint
   end
 
