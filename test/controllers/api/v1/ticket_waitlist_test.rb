@@ -220,7 +220,9 @@ class Api::V1::TicketWaitlistTest < ActionDispatch::IntegrationTest
       answers: [{ field_id: required.id, value: "Answer" }]
     }, headers: auth_headers(@first)
     assert_response :success
-    assert_equal "pending", json_response.dig("participant", "status")
+    # A form alone no longer implies approval, so the answered buyer is
+    # admitted (payment still outstanding) rather than put up for review.
+    assert_equal "attending", json_response.dig("participant", "status")
   end
 
   test "candidate with two tickets under review reserves one event seat" do
