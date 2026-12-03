@@ -152,6 +152,9 @@ class Api::V1::GroupInvitesController < Api::BaseController
   def accept_with_code
     invite = @group.group_invites.find_by(receiver_address_type: "code", receiver_address: params[:code])
     return render_error("invalid code") unless invite
+    # Codes are reusable and stay "sending" while live; revoke/destroy move them
+    # to revoked/cancelled, and a code in any other state must stop working.
+    return render_error("code revoked") unless invite.sending?
     return render_error("code expired") if invite.expired?
 
     @group.with_lock do

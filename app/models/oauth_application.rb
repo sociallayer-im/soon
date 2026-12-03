@@ -91,11 +91,26 @@ class OauthApplication < ApplicationRecord
 
   # Disabling must kill live sessions, not just prevent new ones — with no
   # review process this is the only lever against an app already in the wild.
+  #
+  # It also records that an admin did it (the owner can't change status while
+  # that is set) and drops the users' consent records, so that even after an
+  # admin lifts the block nobody is signed back in without a consent screen.
   def disable!
     transaction do
-      update!(status: "disabled")
+      update!(status: "disabled", disabled_by_admin_at: Time.current)
       revoke_all_tokens!
+      oauth_grants.delete_all
     end
+  end
+
+  # Lifts an admin block. The app stays disabled; its owner decides whether to
+  # reactivate it.
+  def lift_admin_block!
+    update!(disabled_by_admin_at: nil)
+  end
+
+  def disabled_by_admin?
+    disabled_by_admin_at.present?
   end
 
   def revoke_all_tokens!

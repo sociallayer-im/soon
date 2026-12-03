@@ -57,11 +57,12 @@ class Api::V1::EventRolesController < Api::BaseController
     render_not_found
   end
 
+  # Same rule as editing the event itself (EventPolicy#update?). This used to
+  # accept ANY event role held by the caller, including "judge", which
+  # EventPolicy::EDITOR_ROLES deliberately leaves out — so a hackathon judge
+  # could promote themselves to co_host and then edit the event.
   def authorize_event_manager!
-    is_manager = @event.owner_id == current_user.id ||
-                 @event.event_roles.exists?(item: current_user) ||
-                 current_user.memberships.exists?(group: @event.group, role: %w[manager owner])
-    render json: { error: "Forbidden" }, status: :forbidden unless is_manager
+    authorize @event, :update?
   end
 
   def event_role_params

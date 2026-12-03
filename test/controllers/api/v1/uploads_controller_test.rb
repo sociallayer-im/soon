@@ -35,6 +35,28 @@ class Api::V1::UploadsControllerTest < ActionDispatch::IntegrationTest
     assert_match "no file", json_response["error"]
   end
 
+  test "image refuses SVG, which would run script on the datastore domain" do
+    user = create_user
+    svg = Rack::Test::UploadedFile.new(StringIO.new('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'),
+      "image/svg+xml", original_filename: "x.svg")
+    ObjectStore.stub :upload, ->(**) { flunk "must not store" } do
+      post "/api/v1/upload/image", params: { file: svg }, headers: auth_headers(user)
+    end
+    assert_response :unprocessable_entity
+    assert_match "unsupported", json_response["error"]
+  end
+
+  test "image refuses bytes that are not the declared image format" do
+    user = create_user
+    html = Rack::Test::UploadedFile.new(StringIO.new("<html><script>alert(1)</script></html>"),
+      "image/png", original_filename: "x.png")
+    ObjectStore.stub :upload, ->(**) { flunk "must not store" } do
+      post "/api/v1/upload/image", params: { file: html }, headers: auth_headers(user)
+    end
+    assert_response :unprocessable_entity
+    assert_match "does not match", json_response["error"]
+  end
+
   test "image rejects an unsupported content type" do
     user = create_user
     bad = fixture_file_upload("pixel.png", "application/pdf")

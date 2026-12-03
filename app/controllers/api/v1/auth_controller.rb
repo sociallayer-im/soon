@@ -195,7 +195,8 @@ class Api::V1::AuthController < Api::BaseController
 
   # POST /api/v1/auth/verify_google — Google OAuth sign-in.
   # The access token comes straight from the browser and is verified HERE
-  # against Google's userinfo endpoint; only the email Google returns is used.
+  # against Google's tokeninfo endpoint, which must report it was issued to one
+  # of our own client IDs (see GoogleAuth); only the email Google returns is used.
   # This replaces the old frontend-mediated path through #trusted_signin, which
   # required trusting a shared secret with the power to mint a session for any
   # email at all.

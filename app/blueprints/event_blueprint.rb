@@ -8,7 +8,7 @@ class EventBlueprint < Blueprinter::Base
   fields :title, :start_time, :end_time, :timezone, :status, :visibility,
          :meeting_url, :external_url, :category, :kind, :tags, :pinned,
          :max_participant, :participant_count, :require_approval, :requirement_tags,
-         :image_url, :recurring_id, :form_id, :notes, :created_at
+         :image_url, :recurring_id, :form_id, :created_at
 
   field :city do |event|
     event[:city] if event.has_attribute?(:city)
@@ -63,6 +63,10 @@ class EventBlueprint < Blueprinter::Base
     # who qualifies (EventsController#reveal_image_note?); absent from the
     # payload entirely for everyone else, so a signed-out fetch can't leak it.
     field :image_note, if: ->(_n, _o, options) { options[:reveal_image_note] }
+    # notes is the text half of the same "shown after you're in" section
+    # (EventForm labels it that way), so it follows the same rule. It used to be
+    # in the default view, which put it in every public list/search response.
+    field :notes, if: ->(_n, _o, options) { options[:reveal_image_note] }
     association :event_roles, blueprint: EventRoleBlueprint
     # Withdrawn (soft-deleted) participants are not attendees — reject in Ruby
     # so a preloaded association isn't re-queried.

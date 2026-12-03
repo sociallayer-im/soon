@@ -426,6 +426,30 @@ class Api::V1::GroupInvitesControllerTest < ActionDispatch::IntegrationTest
     assert_equal "sending", invite.status
   end
 
+  test "accept_with_code refuses a revoked or cancelled code" do
+    owner = create_user
+    group = create_group(owner: owner)
+    post "/api/v1/groups/#{group.id}/group_invites/send_with_code",
+      params: { role: "manager" }, headers: auth_headers(owner)
+    assert_response :created
+    invite = GroupInvite.find(json_response["id"])
+
+    post "/api/v1/groups/#{group.id}/group_invites/#{invite.id}/revoke", headers: auth_headers(owner)
+    assert_response :success
+
+    joiner = create_user
+    post "/api/v1/groups/#{group.id}/group_invites/accept_with_code",
+      params: { code: invite.receiver_address }, headers: auth_headers(joiner)
+    assert_response :unprocessable_entity
+    assert_not group.memberships.exists?(user: joiner)
+
+    invite.update!(status: "cancelled")
+    post "/api/v1/groups/#{group.id}/group_invites/accept_with_code",
+      params: { code: invite.receiver_address }, headers: auth_headers(joiner)
+    assert_response :unprocessable_entity
+    assert_not group.memberships.exists?(user: joiner)
+  end
+
   test "accept_with_code rejects an invalid code" do
     owner = create_user
     joiner = create_user

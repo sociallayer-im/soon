@@ -183,6 +183,8 @@ class TicketItem < ApplicationRecord
     attrs = { paid_at: Time.current }
     attrs[:txhash] = txhash if txhash.present?
     attrs[:sender_address] = sender_address if sender_address.present?
+    # Read before with_lock: its reload resets previously_new_record?.
+    just_created = previously_new_record?
 
     with_lock do
       if event&.cancellation_started?
@@ -216,7 +218,11 @@ class TicketItem < ApplicationRecord
       # on a repeat webhook/callback for an order that was already succeeded
       # (Stripe and friends deliver webhooks at-least-once; this method is
       # explicitly written to tolerate repeat calls, see newly_paid above).
-      first_confirmation = status != "succeeded"
+      # A free order is created already succeeded and confirmed once, on the
+      # same instance, straight after its INSERT — that is its first
+      # confirmation too, or a free membership_card would never grant anything.
+      # Repeat webhooks load a fresh record, where previously_new_record? is false.
+      first_confirmation = status != "succeeded" || just_created
       if status == "succeeded"
         # Already-paid items (free path creates them succeeded directly, and
         # this also runs for the confirm side effects) just take the attrs.

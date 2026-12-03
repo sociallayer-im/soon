@@ -218,7 +218,11 @@ class Api::V1::TicketsController < Api::BaseController
       "priced"
     end
     ticket_item.inventory_reserved = inventory_reserved
-    ticket_item.group_id = @ticket.group_id if ticket_item.ticket_type == "group"
+    # Both group-scoped ticket types need the group on the order:
+    # confirm_payment! grants the membership from it. membership_card orders
+    # used to be left without one, so buyers were charged and never got the
+    # membership they paid for.
+    ticket_item.group_id = @ticket.group_id if ticket_item.ticket_type.in?(%w[group membership_card])
 
     # Use a savepoint inside the event lock so handled validation errors
     # roll back the order and participant before releasing the reservation.

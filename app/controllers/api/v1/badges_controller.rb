@@ -16,7 +16,15 @@ class Api::V1::BadgesController < Api::BaseController
       badges = badges.where(owner_id: user.id) if params[:owned_badges]
       badges = badges.where(creator_id: user.id) if params[:created_badges]
     end
-    badges = badges.joins(:owner).where(users: { name: params[:owner_handle] }) if params[:owner_handle].present?
+    if params[:owner_handle].present?
+      # Like every other user lookup in the API, accept the user id or the
+      # username. The ticket dialog's badge gate sends the profile id, and a
+      # name-only match made every badge-gated ticket unbuyable. An unknown
+      # handle must match nothing (never fall through to "all owners").
+      handle = params[:owner_handle].to_s
+      owner = User.find_by(id: handle) || User.find_by(name: handle)
+      badges = owner ? badges.where(owner_id: owner.id) : badges.none
+    end
     badges = badges.where(badge_class_id: params[:badge_class_id]) if params[:badge_class_id].present?
     # created_at alone isn't a stable sort key — many rows share an identical
     # timestamp (e.g. everything the migration backfilled with `NOW`), and an

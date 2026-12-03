@@ -70,6 +70,7 @@ Rails.application.routes.draw do
         member do
           post :review
           post :disable
+          post :lift_block
         end
       end
 

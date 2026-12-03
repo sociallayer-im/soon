@@ -38,6 +38,13 @@ class Api::V1::OauthAdminApplicationsController < Api::BaseController
     render json: OauthApplicationBlueprint.render_as_hash(application, view: :admin)
   end
 
+  # Lifts an admin block so the owner may reactivate the app. It does not
+  # reactivate it, and the grants disable! dropped stay dropped.
+  def lift_block
+    application.lift_admin_block!
+    render json: OauthApplicationBlueprint.render_as_hash(application, view: :admin)
+  end
+
   private
 
   def application

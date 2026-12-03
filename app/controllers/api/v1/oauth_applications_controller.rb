@@ -33,9 +33,14 @@ class Api::V1::OauthApplicationsController < Api::BaseController
   def update
     # status is in the permit list on purpose: self-activation is the decision
     # in §8. "disabled" set by the owner is just a pause; only an admin's
-    # disable! also burns live tokens.
+    # disable! also burns live tokens — and an admin's disable is final from the
+    # owner's side: while disabled_by_admin_at is set the owner cannot change
+    # status at all, otherwise PATCH status=active would undo the takedown.
     @application.with_lock do
       @application.assign_attributes(application_params)
+      if @application.disabled_by_admin? && @application.status_changed?
+        return render json: { error: "This application was disabled by a platform admin" }, status: :forbidden
+      end
       if @application.redirect_uris_changed? || @application.allowed_scopes_changed?
         @application.trusted = false
       end

@@ -2,9 +2,17 @@ require "eth"
 
 # Verifies an EVM on-chain payment against the receipt logs.
 #
-# Supports two payment patterns:
-#   1. PayHub contract — emits PaymentTrasnfered(from, to, token, amount, productId, itemId)
-#   2. Direct ERC-20 transfer — emits Transfer(from, to, value) on the token contract
+# Only PayHub payments are accepted: PayHub emits
+# PaymentTrasnfered(from, to, token, amount, productId, itemId), and productId /
+# itemId bind the transfer to one event and one order. A bare ERC-20
+# Transfer(from, to, value) used to be accepted as a fallback, but it carries
+# nothing that ties it to an order — any public transfer of the right token and
+# amount to the organizer's wallet (including another buyer's PayHub payment,
+# which emits one too) could be claimed for an attacker's pending order.
+#
+# productId / itemId are uint256 on chain while our ids are 13-char TSID
+# strings, so ids are compared as integers via #uint_candidates (see there for
+# the encodings accepted).
 #
 # Usage:
 #   result = EvmPaymentVerifier.verify(
@@ -13,8 +21,8 @@ require "eth"
 #     token_address:    "0x833...",
 #     receiver_address: "0xA73...",
 #     amount:           10_000_000,    # in smallest token units
-#     product_id:       19327,         # event_id
-#     item_id:          1001234        # ticket_item.order_number
+#     product_id:       event.id,      # TSID string (or legacy numeric id)
+#     item_id:          ticket_item.id # TSID string
 #   )
 #   result.success  # => true / false
 #   result.error    # => nil or String
@@ -42,10 +50,12 @@ class EvmPaymentVerifier
     "PaymentTrasnfered(address,address,address,uint256,uint256,uint256)"
   ).unpack1("H*")).freeze
 
-  # keccak256("Transfer(address,address,uint256)")
-  TRANSFER_TOPIC = ("0x" + Eth::Util.keccak256(
-    "Transfer(address,address,uint256)"
-  ).unpack1("H*")).freeze
+  # The alphabet seastar-app's tsidToBigInt used before it was corrected. It is
+  # not soon's TSID alphabet, and it silently skipped characters it didn't know
+  # (i, l, o, u), so orders paid from a browser still running that build carry
+  # this value on chain instead of the real one. Accepted alongside the correct
+  # decoding so those payments still verify; drop it once that build is gone.
+  LEGACY_FRONTEND_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ".freeze
 
   def self.verify(txhash:, chain:, token_address:, receiver_address:, amount:, product_id:, item_id:)
     return Result.new(success: true, error: nil) if ENV["SKIP_TX_VERIFY"] == "true"
@@ -63,10 +73,6 @@ class EvmPaymentVerifier
     logs = Array(receipt["logs"])
 
     if match_payhub_log?(logs, token_address, receiver_address, amount, product_id, item_id)
-      return Result.new(success: true, error: nil)
-    end
-
-    if match_transfer_log?(logs, token_address, receiver_address, amount)
       return Result.new(success: true, error: nil)
     end
 
@@ -93,25 +99,36 @@ class EvmPaymentVerifier
       decoded[:to].downcase           == receiver_address.downcase &&
         decoded[:token].downcase      == token_address.downcase    &&
         decoded[:amount]              >= amount.to_i               &&
-        decoded[:product_id]          == product_id.to_i           &&
-        decoded[:item_id]             == item_id.to_i
+        uint_candidates(product_id).include?(decoded[:product_id]) &&
+        uint_candidates(item_id).include?(decoded[:item_id])
     end
   end
   private_class_method :match_payhub_log?
 
-  def self.match_transfer_log?(logs, token_address, receiver_address, amount)
-    logs.any? do |log|
-      next unless log["address"]&.downcase == token_address.downcase
-      next unless log["topics"]&.first&.downcase == TRANSFER_TOPIC.downcase
-      # Transfer(address indexed from, address indexed to, uint256 value)
-      # topics[2] = to (32-byte padded); data = value
-      to    = normalize_address(log.dig("topics", 2))
-      value = log["data"].to_s.delete_prefix("0x").to_i(16)
-
-      to.downcase == receiver_address.downcase && value >= amount.to_i
+  # The integers an id may appear as in a PayHub log: the real TSID value, the
+  # legacy frontend encoding (LEGACY_FRONTEND_ALPHABET), and for ids migrated
+  # from the old numeric scheme, the number itself.
+  def self.uint_candidates(id)
+    str = id.to_s
+    candidates = []
+    candidates << str.to_i if str.match?(/\A\d+\z/)
+    begin
+      candidates << tsid_decoder.decode(str)
+    rescue ArgumentError
+      # not a TSID
     end
+    legacy = str.upcase.each_char.reduce(0) do |acc, ch|
+      idx = LEGACY_FRONTEND_ALPHABET.index(ch)
+      idx ? acc * 32 + idx : acc
+    end
+    candidates << legacy if legacy.positive?
+    candidates.uniq
   end
-  private_class_method :match_transfer_log?
+
+  def self.tsid_decoder
+    @tsid_decoder ||= Tsid::Generator.new(0)
+  end
+  private_class_method :tsid_decoder
 
   # Decodes the PayHub event data field.
   # All 6 params are non-indexed, packed as 6 × 32-byte ABI words:
@@ -136,11 +153,4 @@ class EvmPaymentVerifier
     "0x" + word64.last(40)
   end
   private_class_method :normalize_address_from_word
-
-  # Extracts the 20-byte address from a 32-byte padded topic value.
-  def self.normalize_address(topic)
-    return "" unless topic
-    "0x" + topic.delete_prefix("0x").last(40)
-  end
-  private_class_method :normalize_address
 end

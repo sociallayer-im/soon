@@ -9,6 +9,26 @@ class Api::V1::TicketsControllerTest < ActionDispatch::IntegrationTest
 
   # ---------------------------------------------------------------- rsvp
 
+  test "rsvp on a membership_card ticket records the group and grants the membership" do
+    ticket = create_ticket(event: @event, group_id: @group.id, ticket_type: "membership_card",
+      membership_duration_days: 30)
+    buyer = create_user
+
+    post "/api/v1/events/#{@event.id}/tickets/#{ticket.id}/rsvp", headers: auth_headers(buyer)
+    assert_response :success
+
+    item = TicketItem.find(json_response["ticket_item"]["id"])
+    assert_equal "membership_card", item.ticket_type
+    assert_equal @group.id, item.group_id
+    membership = @group.memberships.find_by(user: buyer)
+    assert membership, "a paid-for (here: free) membership card must grant a membership"
+
+    # A repeat confirmation (e.g. a re-delivered webhook) must not extend it again.
+    expires = membership.reload.try(:expires_at)
+    TicketItem.find(item.id).confirm_payment!
+    assert_equal expires, membership.reload.try(:expires_at)
+  end
+
   test "rsvp on a free ticket succeeds immediately with amount 0" do
     ticket = create_ticket(event: @event)
     buyer = create_user(email: "buyer@test.com")

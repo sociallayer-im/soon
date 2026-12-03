@@ -1195,6 +1195,32 @@ class Api::V1::EventsControllerTest < ActionDispatch::IntegrationTest
     assert_not json_response.key?("image_note"), "nor a signed-out fetch"
   end
 
+  test "notes follow the image_note rule and never appear in public listings" do
+    owner = create_user
+    group = create_group(owner: owner)
+    event = create_event(group: group, owner: owner, status: "published", notes: "wifi: hunter2")
+    attendee = create_user
+    create_participant(event: event, user: attendee)
+
+    get "/api/v1/events/#{event.id}", headers: auth_headers(attendee)
+    assert_equal "wifi: hunter2", json_response["notes"]
+
+    get "/api/v1/events/#{event.id}", headers: auth_headers(owner)
+    assert_equal "wifi: hunter2", json_response["notes"]
+
+    get "/api/v1/events/#{event.id}", headers: auth_headers(create_user)
+    assert_not json_response.key?("notes")
+
+    get "/api/v1/events/#{event.id}"
+    assert_not json_response.key?("notes")
+
+    get "/api/v1/events", params: { group_id: group.id }
+    assert_response :success
+    rows = json_response.is_a?(Hash) ? json_response["data"] : json_response
+    assert rows.any?, "the event should be listed"
+    assert rows.none? { |row| row.key?("notes") }, "list responses must not carry notes"
+  end
+
   test "image_note is withheld while the application is pending and while payment is pending" do
     owner = create_user
     group = create_group(owner: owner)

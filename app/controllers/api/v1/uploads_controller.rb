@@ -1,6 +1,17 @@
 class Api::V1::UploadsController < Api::BaseController
   MAX_BYTES = 10.megabytes
-  ALLOWED_TYPES = %w[image/png image/jpeg image/gif image/webp image/svg+xml].freeze
+  # No image/svg+xml: an SVG opened as a top-level document runs its <script>
+  # on datastore.sola.day, where it can read the sola.day session cookie.
+  # Raster formats only, and the bytes must actually be the declared format
+  # (the content type is whatever the client claims), so HTML or SVG relabelled
+  # as image/png is refused rather than stored.
+  ALLOWED_TYPES = %w[image/png image/jpeg image/gif image/webp].freeze
+  IMAGE_SIGNATURES = {
+    "image/png" => ->(head) { head.start_with?("\x89PNG\r\n\x1A\n".b) },
+    "image/jpeg" => ->(head) { head.start_with?("\xFF\xD8\xFF".b) },
+    "image/gif" => ->(head) { head.start_with?("GIF87a".b, "GIF89a".b) },
+    "image/webp" => ->(head) { head.start_with?("RIFF".b) && head.byteslice(8, 4) == "WEBP".b }
+  }.freeze
 
   # Documents an application form may ask for. Deliberately an allow-list and
   # deliberately narrow: the bucket is served from datastore.sola.day, a domain
@@ -15,7 +26,7 @@ class Api::V1::UploadsController < Api::BaseController
   # rather than the clean 422 this controller would return. Raise it after
   # measuring an actual upload through the deployed stack, not before.
   MAX_FILE_BYTES = MAX_BYTES
-  ALLOWED_FILE_TYPES = (ALLOWED_TYPES - %w[image/svg+xml] + %w[
+  ALLOWED_FILE_TYPES = (ALLOWED_TYPES + %w[
     application/pdf
     text/plain
     text/csv
@@ -38,6 +49,7 @@ class Api::V1::UploadsController < Api::BaseController
     return render_error("no file provided") unless file.respond_to?(:read) && file.respond_to?(:content_type)
     return render_error("file too large (max #{MAX_BYTES / 1.megabyte}MB)") if file.size > MAX_BYTES
     return render_error("unsupported file type") unless ALLOWED_TYPES.include?(file.content_type)
+    return render_error("file content does not match its type") unless image_bytes_match?(file)
 
     url = ObjectStore.upload(io: file.to_io, content_type: file.content_type)
     render json: { url: url }
@@ -68,5 +80,14 @@ class Api::V1::UploadsController < Api::BaseController
     render json: { url: url, filename: upload.original_filename, size: upload.size }
   rescue ObjectStore::Error => e
     render_error(e.message, status: :bad_gateway)
+  end
+
+  private
+
+  def image_bytes_match?(file)
+    io = file.to_io
+    head = io.read(12).to_s.b
+    io.rewind
+    IMAGE_SIGNATURES.fetch(file.content_type).call(head)
   end
 end
