@@ -38,6 +38,48 @@ class Api::V1::OauthControllerTest < ActionDispatch::IntegrationTest
     json_response
   end
 
+  # --- wifi:admission (issued by Surf in the shared OAuth tables) -----------
+
+  test "userinfo refuses a Wi-Fi admission token, like Surf does" do
+    at = OauthAccessToken.issue(user: @user, application: @client, scopes: ["wifi:admission"])
+    get "/api/v1/oauth/userinfo", headers: { "Authorization" => "Bearer #{at.plaintext_token}" }
+    assert_response :forbidden
+    assert_equal "insufficient_scope", json_response["error"]
+
+    normal = OauthAccessToken.issue(user: @user, application: @client, scopes: %w[openid profile])
+    get "/api/v1/oauth/userinfo", headers: { "Authorization" => "Bearer #{normal.plaintext_token}" }
+    assert_response :success
+  end
+
+  test "an admission code is not redeemed here and stays usable for Surf" do
+    record = OauthAuthorizationCode.issue(user: @user, application: @client, scopes: ["wifi:admission"],
+      redirect_uri: REDIRECT, code_challenge: CHALLENGE)
+    assert_no_difference ["OauthAccessToken.count", "OauthRefreshToken.count"] do
+      post "/api/v1/oauth/token", params: {
+        grant_type: "authorization_code", code: record.plaintext_token, redirect_uri: REDIRECT,
+        client_id: @client.client_id, client_secret: @secret, code_verifier: VERIFIER
+      }
+    end
+    assert_response :bad_request
+    assert_equal "invalid_grant", json_response["error"]
+    assert_nil record.reload.used_at, "the code must not be burned"
+  end
+
+  test "a token carrying the admission scope cannot be refreshed" do
+    at = OauthAccessToken.issue(user: @user, application: @client, scopes: ["wifi:admission"])
+    rt = OauthRefreshToken.issue(user: @user, application: @client, access_token: at)
+    post "/api/v1/oauth/token", params: {
+      grant_type: "refresh_token", refresh_token: rt.plaintext_token,
+      client_id: @client.client_id, client_secret: @secret
+    }
+    assert_response :bad_request
+    assert_equal "invalid_grant", json_response["error"]
+  end
+
+  test "Sola never grants the admission scope through its own consent" do
+    assert_not_includes OauthApplication::VALID_SCOPES, "wifi:admission"
+  end
+
   # --- authorize (info) ---------------------------------------------------
 
   test "authorize_info returns consent details without requiring a session" do

@@ -14,6 +14,13 @@ class Api::V1::OauthController < Api::BaseController
   # a browser is entitled to keep a copy of somebody's access token.
   before_action :forbid_caching, only: %i[token userinfo revoke]
 
+  # Surf (which shares this database's OAuth tables) issues codes and tokens
+  # with this scope for WiConnect's Wi-Fi admission on a member's email alone,
+  # without a login. Surf limits such tokens to its own group queries; Sola must
+  # recognise them the same way and never treat them as a signed-in identity.
+  # Sola itself never grants the scope (it is not in OauthApplication::VALID_SCOPES).
+  WIFI_ADMISSION_SCOPE = "wifi:admission".freeze
+
   OauthError = Class.new(StandardError) do
     attr_reader :code, :status
     def initialize(code, description, status = :bad_request)
@@ -128,6 +135,7 @@ class Api::V1::OauthController < Api::BaseController
   # GET /api/v1/oauth/userinfo
   def userinfo
     at = access_token!
+    raise OauthError.new("insufficient_scope", "Admission tokens are limited to group queries", :forbidden) if at.scope?(WIFI_ADMISSION_SCOPE)
     render json: OauthClaims.new(at.user, at.scopes).to_h.merge(scope: at.scopes.join(" "))
   end
 
@@ -165,6 +173,11 @@ class Api::V1::OauthController < Api::BaseController
     record = OauthAuthorizationCode.find_by_token(params[:code])
     raise OauthError.new("invalid_grant", "Invalid or expired authorization code") if record.nil?
     raise OauthError.new("invalid_grant", "Authorization code was issued to another client") unless record.application_id == app.id
+    # Admission codes are redeemed only by Surf, which issues a one-minute token
+    # and no refresh token. Refuse before claiming, so the code stays usable there.
+    if record.scopes.include?(WIFI_ADMISSION_SCOPE)
+      raise OauthError.new("invalid_grant", "Wi-Fi admission codes can only be redeemed by Surf")
+    end
 
     # Atomic claim. Two simultaneous exchanges of the same code both reach this
     # line; exactly one UPDATE matches a row with used_at IS NULL, so exactly
@@ -197,6 +210,9 @@ class Api::V1::OauthController < Api::BaseController
     rt = OauthRefreshToken.find_by_token(params[:refresh_token])
     raise OauthError.new("invalid_grant", "Unknown refresh_token") if rt.nil?
     raise OauthError.new("invalid_grant", "refresh_token was issued to another client") unless rt.application_id == app.id
+    if rt.oauth_access_token&.scope?(WIFI_ADMISSION_SCOPE)
+      raise OauthError.new("invalid_grant", "Wi-Fi admission tokens cannot be refreshed")
+    end
 
     if rt.revoked_at.present?
       # Reuse detection: the legitimate client and someone else both hold this
