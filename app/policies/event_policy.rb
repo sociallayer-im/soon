@@ -75,6 +75,43 @@ class EventPolicy < ApplicationPolicy
     else group_admin?(record.group) # "manager" or unset
     end
   end
+
+  # Why create? said no, worded for the person who was refused — a bare
+  # "Forbidden" after filling in the whole form gives them nothing to act on.
+  # Api::BaseController's Pundit rescue renders this as the 403's error (the
+  # frontend toasts `error`). nil for any query other than create?.
+  def denial_message(query, locale: :en)
+    return unless query.to_s == "create?" && record.group
+
+    zh = locale.to_s == "zh"
+    group = record.group.display_name.presence || "this group"
+    track = record.track&.title
+
+    unless private_track_access?
+      return zh ? "「#{track}」是私密分区，需要持有包含该分区的 #{group} 通行证才能在这里创建活动。" :
+                  "\"#{track}\" is a private track: creating events in it needs a #{group} pass that includes this track."
+    end
+
+    case record.group.can_publish_event
+    when "ticket"
+      passes = group_passes
+      if passes.empty?
+        zh ? "在 #{group} 只有管理员和持有有效 #{group} 通行证的人可以创建活动。你的账号下没有通行证；如果已经购买，请确认登录的是购买时使用的账号。" :
+             "Only managers and #{group} pass holders can create events in #{group}. This account has no #{group} pass — if you bought one, check you're signed in with the account you bought it with."
+      else
+        covers = passes.map { |pass| pass_coverage(pass, zh) }.join(zh ? "；" : "; ")
+        zh ? "你的 #{group} 通行证不包含这个活动的日期或分区（#{covers}）。请调整活动时间或分区，或联系 #{group} 管理员。" :
+             "Your #{group} pass doesn't cover this event's dates or track (#{covers}). Change the date or track, or contact a #{group} manager."
+      end
+    when "member"
+      zh ? "只有 #{group} 的成员可以在这里创建活动。" : "Only members of #{group} can create events in it."
+    when "everyone"
+      nil
+    else
+      zh ? "只有 #{group} 的管理员可以在这里创建活动。" : "Only #{group} managers can create events in it."
+    end
+  end
+
   # Anyone assigned an EventRole (co-host, speaker, custom host — matched by
   # account or by invite email) can edit the event, mirroring sails/ and the
   # frontend's isEventOperator check. An earlier version gated this on
@@ -105,6 +142,22 @@ class EventPolicy < ApplicationPolicy
   # judge` so the next role added defaults to no power: a judge is listed on
   # the event, not in charge of it (design/HACKATHON_MODULE.md §2.1).
   EDITOR_ROLES = %w[group_host custom_host co_host speaker].freeze
+
+  # "Full Pass: 2026-11-29 – 2026-12-18" — what a pass allows, for denial_message.
+  def pass_coverage(pass, zh)
+    ticket = pass.ticket
+    parts = []
+    if ticket.start_date && ticket.end_date
+      parts << "#{ticket.start_date} – #{ticket.end_date}"
+    elsif ticket.days_allowed.present?
+      parts << Array(ticket.days_allowed).sort.join(", ")
+    end
+    if ticket.tracks_allowed.present?
+      titles = Track.where(id: ticket.tracks_allowed).pluck(:title).presence || ticket.tracks_allowed
+      parts << (zh ? "分区：" : "tracks: ") + titles.join(", ")
+    end
+    [ticket.title, parts.join(", ").presence].compact.join(zh ? "：" : ": ")
+  end
 
   def event_co_host?(event)
     return false unless user

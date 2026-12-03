@@ -8,8 +8,18 @@ class Api::BaseController < ActionController::API
     EventActivity.with_actor(source: "api", operation_id: request.request_id, actor: current_user, &action)
   end
 
-  rescue_from Pundit::NotAuthorizedError do
-    render json: { error: "Forbidden" }, status: :forbidden
+  # A policy may explain a refusal (EventPolicy#denial_message): the frontend
+  # shows `error` as-is, so that's the difference between a dead-end
+  # "Forbidden" and telling someone they need a pass. Bare raises carry no
+  # policy and keep the generic message.
+  rescue_from Pundit::NotAuthorizedError do |e|
+    message = (e.policy.denial_message(e.query, locale: request_locale) if e.policy.respond_to?(:denial_message))
+    render json: { error: message.presence || "Forbidden" }, status: :forbidden
+  end
+
+  # Only what denial messages need: Chinese when the browser prefers it.
+  private def request_locale
+    request.headers["Accept-Language"].to_s.strip.downcase.start_with?("zh") ? :zh : :en
   end
 
   rescue_from ActiveRecord::RecordNotFound do
