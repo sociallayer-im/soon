@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_29_091000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_03_100000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -1027,6 +1027,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_091000) do
   end
 
   create_table "oauth_applications", id: :string, force: :cascade do |t|
+    t.string "accent_color"
     t.string "allowed_scopes", default: [], null: false, array: true
     t.string "client_id", null: false
     t.string "client_secret_digest"

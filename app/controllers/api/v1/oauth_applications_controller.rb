@@ -67,7 +67,7 @@ class Api::V1::OauthApplicationsController < Api::BaseController
   # or hand one to a client that has been distributing itself as public.
   def application_params
     permitted = params.require(:application).permit(
-      :name, :description, :logo_url, :homepage_url, :status,
+      :name, :description, :logo_url, :homepage_url, :status, :accent_color,
       redirect_uris: [], allowed_scopes: []
     )
     if action_name == "create"

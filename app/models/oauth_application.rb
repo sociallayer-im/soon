@@ -36,6 +36,9 @@ class OauthApplication < ApplicationRecord
   validates :name, presence: true, length: { maximum: 100 }
   validates :client_id, presence: true, uniqueness: true
   validates :status, inclusion: { in: %w[draft active disabled] }
+  # Optional accent for the hosted sign-in pages (#rrggbb); blank = Surf default.
+  validates :accent_color, format: { with: /\A#[0-9a-f]{6}\z/ }, allow_blank: true
+  normalizes :accent_color, with: ->(value) { value.to_s.strip.downcase.presence }
   validates :redirect_uris, presence: true, if: -> { status == "active" }
   validate :redirect_uris_are_valid
   validate :scopes_are_known

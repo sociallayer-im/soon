@@ -69,6 +69,9 @@ class Api::V1::OauthController < Api::BaseController
       previously_granted: grant&.scopes || [],
       # Surf currently authorizes every enabled client without an extra prompt.
       wifi_admission: wifi_admission_available?(app),
+      # Optional per-client accent (#rrggbb) for the hosted sign-in page; nil
+      # means the page uses the Surf default.
+      accent_color: app.accent_color.presence,
       can_skip_consent: true
     }
   end

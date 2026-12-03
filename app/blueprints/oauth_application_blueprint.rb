@@ -2,7 +2,7 @@ class OauthApplicationBlueprint < Blueprinter::Base
   identifier :id
 
   fields :client_id, :name, :description, :logo_url, :homepage_url,
-         :redirect_uris, :allowed_scopes, :status, :confidential, :created_at
+         :redirect_uris, :allowed_scopes, :status, :confidential, :accent_color, :created_at
 
   field :owner_handle do |app|
     app.group&.name || app.owner&.name

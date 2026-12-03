@@ -23,6 +23,28 @@ class Api::V1::OauthControllerTest < ActionDispatch::IntegrationTest
     }.merge(overrides)
   end
 
+  test "authorize info carries the client's accent color, or nil for the Surf default" do
+    get "/api/v1/oauth/authorize", params: authorize_params
+    assert_response :success
+    assert json_response.key?("accent_color")
+    assert_nil json_response["accent_color"]
+
+    @client.update!(accent_color: " #4F2FCC ")
+    assert_equal "#4f2fcc", @client.reload.accent_color, "normalized to lowercase #rrggbb"
+    get "/api/v1/oauth/authorize", params: authorize_params
+    assert_equal "#4f2fcc", json_response["accent_color"]
+  end
+
+  test "accent color must be a #rrggbb hex value" do
+    %w[purple #fff #4f2fcz rgb(0,0,0)].each do |bad|
+      @client.accent_color = bad
+      assert_not @client.valid?, "#{bad} must be rejected"
+    end
+    @client.accent_color = ""
+    assert @client.valid?
+    assert_nil @client.accent_color
+  end
+
   test "WiConnect's standard login authorizes a signed-in user without a group membership" do
     @client, = create_oauth_application(id: "3mz5yyvlmotv4", provider: "surf")
     OauthConfig.stub(:provider, "surf") do
