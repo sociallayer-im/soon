@@ -1,6 +1,6 @@
 class AddTicketWaitlistNotificationTracking < ActiveRecord::Migration[8.1]
   def up
-    add_column :ticket_waitlist_entries, :notification_sent_at, :datetime
+    add_column :ticket_waitlist_entries, :notification_sent_at, :datetime, if_not_exists: true
     execute Rails.root.join("db/audit/ticket_waitlist_history.sql").read
   end
 
