@@ -177,6 +177,34 @@ class Api::V1::OauthControllerTest < ActionDispatch::IntegrationTest
     ENV["OAUTH_CONSENT_DISABLED"] = previous
   end
 
+  test "write scopes still need the user's consent when consent is switched off" do
+    previous = ENV["OAUTH_CONSENT_DISABLED"]
+    ENV["OAUTH_CONSENT_DISABLED"] = "true"
+    @client.update!(allowed_scopes: %w[openid profile events:write])
+    headers = auth_headers(@user)
+    parameters = authorize_params(scope: "openid events:write", decision: "trusted")
+
+    get "/api/v1/oauth/authorize", params: parameters, headers: headers
+    assert_equal false, json_response["consent_disabled"], "the screen must be shown"
+    assert_equal false, json_response["can_skip_consent"]
+
+    post "/api/v1/oauth/authorize", params: parameters, headers: headers
+    assert_response :forbidden
+    assert_equal "consent_required", json_response["error"]
+
+    # The user says yes once; the next sign-in with the same scopes skips the screen.
+    post "/api/v1/oauth/authorize", params: parameters.merge(decision: "allow"), headers: headers
+    assert_response :success
+    post "/api/v1/oauth/authorize", params: parameters, headers: headers
+    assert_response :success
+
+    # Read scopes alone still follow the switch.
+    get "/api/v1/oauth/authorize", params: authorize_params(scope: "openid profile"), headers: auth_headers(create_user)
+    assert_equal true, json_response["can_skip_consent"]
+  ensure
+    ENV["OAUTH_CONSENT_DISABLED"] = previous
+  end
+
   test "authorize_decision requires a signed-in user" do
     post "/api/v1/oauth/authorize", params: authorize_params(decision: "allow")
     assert_response :unauthorized

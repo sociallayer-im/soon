@@ -70,8 +70,8 @@ class Api::V1::OauthController < Api::BaseController
       # A trusted first-party client, or a repeat visit that adds no new scope,
       # needs no consent interaction. `trusted` is settable in the database
       # only, never through the API.
-      consent_disabled: oauth_consent_disabled?,
-      can_skip_consent: oauth_consent_disabled? || app.trusted? || (grant.present? && grant.covers?(scopes))
+      consent_disabled: consent_skippable?(app, scopes, grant),
+      can_skip_consent: consent_skippable?(app, scopes, grant)
     }
   end
 
@@ -95,7 +95,8 @@ class Api::V1::OauthController < Api::BaseController
 
     validated_authorize_request!(app)
     scopes = requested_scopes
-    if params[:decision] == "trusted" && !app.trusted? && !oauth_consent_disabled?
+    if params[:decision] == "trusted" &&
+       !consent_skippable?(app, scopes, OauthGrant.find_by(user: user, oauth_application: app))
       raise OauthError.new("consent_required", "This application requires consent", :forbidden)
     end
 
@@ -162,6 +163,21 @@ class Api::V1::OauthController < Api::BaseController
 
   def oauth_consent_disabled?
     ENV["OAUTH_CONSENT_DISABLED"] == "true"
+  end
+
+  # Scopes that let an app act for the user. OAUTH_CONSENT_DISABLED does not
+  # cover them: every app may request them (design/SOCIAL_PROFILE.md §8.5),
+  # so the user's own yes is what stands between an unreviewed app and
+  # writes on their behalf. A trusted first-party app, or a user who already
+  # granted them to this app, still skips the screen.
+  CONSENT_REQUIRED_SCOPES = %w[events:write social_profile:write].freeze
+
+  def consent_skippable?(app, scopes, grant)
+    return true if app.trusted?
+    return true if grant.present? && grant.covers?(scopes)
+    return false unless oauth_consent_disabled?
+
+    ((scopes & CONSENT_REQUIRED_SCOPES) - (grant&.scopes || [])).empty?
   end
 
   # --- grants -------------------------------------------------------------

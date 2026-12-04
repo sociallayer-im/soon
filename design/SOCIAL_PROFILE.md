@@ -203,6 +203,7 @@ social_profiles
 **默认启用(按你的要求)**:
 - 迁移脚本:所有现有 `oauth_applications.allowed_scopes` 加上 `events:write`(以及本模块的 `social_profile:read`、`social_profile:write`)。Sola 与 Surf 共用这张表,Surf 的应用也会一起加上。
 - 新建应用:`allowed_scopes` 默认包含全部 `VALID_SCOPES`;前端 `/oauth/apps` 的勾选框默认全选。创建者仍可取消勾选。
+- **生产环境 `OAUTH_CONSENT_DISABLED=true`(用户授权时默认不弹同意页)**:为保留第 9 条决定,`events:write`、`social_profile:write` 不受该开关影响——用户尚未授权过这些写权限时一定显示同意页;受信任的第一方应用,或用户已对该应用授权过同样权限时可跳过。只读权限仍按开关行为。
 - 注意:`allowed_scopes` 只是"应用**可以申请**哪些权限"。用户授权时仍需在同意页看到并同意 `events:write`,已有用户的旧授权不会自动获得写权限,需要应用在授权请求里带上新 scope 并让用户重新同意。这是保留的最后一道保护,不建议去掉。
 
 ---
