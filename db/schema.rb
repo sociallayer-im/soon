@@ -1794,8 +1794,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_100000) do
   create_table "wechat_miniprogram_identities", force: :cascade do |t|
     t.string "appid", null: false
     t.datetime "created_at", null: false
-    t.string "openid", null: false
     t.string "legacy_subject"
+    t.string "openid", null: false
     t.datetime "updated_at", null: false
     t.string "user_id", null: false
     t.index ["appid", "openid"], name: "index_wechat_miniprogram_identities_on_appid_and_openid", unique: true

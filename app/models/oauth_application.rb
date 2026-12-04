@@ -18,6 +18,12 @@ class OauthApplication < ApplicationRecord
     groups:read events:read badges:read tickets:read
   ].freeze
 
+  # Scopes only Sola serves. Sola and Surf share OAuth applications (same
+  # table), so an app registered or updated on Sola may hold these, and saving
+  # it here must not fail on them. Surf never advertises or grants them: the
+  # authorize request is still checked against VALID_SCOPES alone.
+  SOLA_ONLY_SCOPES = %w[events:write social_profile:read social_profile:write].freeze
+
   # Anyone with an account may register an app and activate it without review,
   # so the consent screen is the only thing standing between a user and a
   # phishing client. A name that reads as first-party defeats it entirely —
@@ -127,7 +133,7 @@ class OauthApplication < ApplicationRecord
   end
 
   def scopes_are_known
-    unknown = Array(allowed_scopes) - VALID_SCOPES
+    unknown = Array(allowed_scopes) - VALID_SCOPES - SOLA_ONLY_SCOPES
     errors.add(:allowed_scopes, "unknown: #{unknown.join(', ')}") if unknown.any?
   end
 
