@@ -292,6 +292,19 @@ Rails.application.routes.draw do
         end
       end
 
+      # Community profiles. Off unless SOCIAL_PROFILE_ENABLED is set, and off
+      # per group unless groups.social_profile_enabled — design/SOCIAL_PROFILE.md.
+      get    "groups/:group_id/social_profiles",      to: "social_profiles#index"
+      get    "groups/:group_id/social_profiles/mine", to: "social_profiles#mine"
+      put    "groups/:group_id/social_profiles/mine", to: "social_profiles#upsert"
+      delete "groups/:group_id/social_profiles/mine", to: "social_profiles#destroy_mine"
+      resources :social_profiles, only: %i[show destroy] do
+        member do
+          post :hide
+          post :unhide
+        end
+      end
+
       # Hackathons. Same two-switch gate as polls (HACKATHON_ENABLED +
       # groups.hackathon_enabled) — see design/HACKATHON_MODULE.md.
       resources :hackathons, only: %i[index show create update destroy] do

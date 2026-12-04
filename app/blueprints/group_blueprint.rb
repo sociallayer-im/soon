@@ -29,6 +29,8 @@ class GroupBlueprint < Blueprinter::Base
            # And for hackathons (design/HACKATHON_MODULE.md).
            :hackathon_enabled, :can_create_hackathon,
            :community_projects_enabled, :community_projects_intro,
+           # Community profiles (design/SOCIAL_PROFILE.md).
+           :social_profile_enabled, :can_view_social_profile, :social_profile_intro,
            # The one event whose tickets grant group membership. At most one
            # per group; nil until a manager designates one.
            :group_ticket_event_id,

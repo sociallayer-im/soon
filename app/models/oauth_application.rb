@@ -12,6 +12,7 @@ class OauthApplication < ApplicationRecord
   VALID_SCOPES = %w[
     openid profile email phone wallet
     groups:read events:read badges:read tickets:read
+    events:write social_profile:read social_profile:write
   ].freeze
 
   # Anyone with an account may register an app and activate it without review,
@@ -43,6 +44,14 @@ class OauthApplication < ApplicationRecord
   validates :client_secret_digest, absence: true, unless: :confidential?
 
   before_validation :generate_client_id, on: :create
+
+  # A new app may request every scope unless its owner narrows the list:
+  # scopes are opt-in per user on the consent screen anyway, and the app list
+  # only bounds what may be asked for (design/SOCIAL_PROFILE.md §8.5). A
+  # non-empty list given at creation is kept as given.
+  after_initialize do
+    self.allowed_scopes = VALID_SCOPES.dup if new_record? && !allowed_scopes_changed? && allowed_scopes.blank?
+  end
 
   scope :active, -> { where(status: "active") }
 

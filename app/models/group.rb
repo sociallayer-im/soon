@@ -13,6 +13,9 @@ class Group < ApplicationRecord
   has_many :teams, dependent: :destroy
   has_many :categories, dependent: :restrict_with_error
   has_many :topics, dependent: :restrict_with_error
+  has_many :social_profiles, dependent: :delete_all
+
+  validates :can_view_social_profile, inclusion: { in: %w[manager member everyone] }, allow_nil: true
   has_many :polls, dependent: :restrict_with_error
   has_many :hackathons, dependent: :restrict_with_error
   has_many :community_projects, dependent: :restrict_with_error

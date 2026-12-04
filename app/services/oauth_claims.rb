@@ -5,6 +5,11 @@
 # another user's data, and nothing here bypasses a Pundit policy — every claim
 # is derived from the token owner's own record or their own memberships. That
 # is what makes it safe to open all scopes in phase 1 with no app review.
+#
+# events:read/events:write and social_profile:* additionally open a few
+# /api/v1 endpoints to the token (Api::BaseController.oauth_scope). Those act
+# as the user through the same Pundit policies, so they can reach no more
+# than the user could in the browser (design/SOCIAL_PROFILE.md §8.5).
 class OauthClaims
   # Human-readable scope descriptions, returned by the authorize endpoint so
   # the consent screen never has to hardcode them. Keys must stay in step with
@@ -20,7 +25,12 @@ class OauthClaims
     "badges:read"  => { en: "The badges you hold",                zh: "你持有的徽章" },
     # Flagged sensitive: this is a purchase history, and it is open from phase 1
     # with no app review behind it. The consent screen must call it out.
-    "tickets:read" => { en: "Your tickets and purchase records",  zh: "你的票据与购买记录", sensitive: true }
+    "tickets:read" => { en: "Your tickets and purchase records",  zh: "你的票据与购买记录", sensitive: true },
+    # Writes on the user's behalf — flagged so the consent screen calls it out.
+    "events:write" => { en: "Create and manage events, registrations and check-ins on your behalf",
+                        zh: "代表你创建和管理活动、报名与签到", sensitive: true },
+    "social_profile:read"  => { en: "Community member profiles you can see", zh: "你能看到的社区成员名片" },
+    "social_profile:write" => { en: "Draft your community profile",          zh: "起草你的社区名片" }
   }.freeze
 
   def self.sensitive?(scope) = DESCRIPTIONS.dig(scope, :sensitive) == true

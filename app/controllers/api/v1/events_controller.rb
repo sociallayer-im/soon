@@ -10,6 +10,12 @@ class Api::V1::EventsController < Api::BaseController
   skip_before_action :authenticate!, only: %i[index show]
   before_action :authenticate_optional!, only: %i[index show]
   before_action :set_event, only: %i[show update destroy approve]
+  before_action :refuse_oauth_payment_effects!, only: %i[create destroy]
+
+  # Third-party apps acting for the user (design/SOCIAL_PROFILE.md §8.5).
+  # Tickets and payments are not part of events:write.
+  oauth_scope "events:read",  only: %i[index show]
+  oauth_scope "events:write", only: %i[create update destroy approve]
 
   # GET /api/v1/events — the browse/schedule listing.
   # Filters: group_id (TSID or slug), collection (upcoming|past|ongoing),
@@ -128,6 +134,15 @@ class Api::V1::EventsController < Api::BaseController
   end
 
   private
+
+  # Creating ticket tiers, or cancelling an event that sells tickets (which
+  # refunds its orders), is money: it stays on sola.day itself.
+  def refuse_oauth_payment_effects!
+    return unless oauth_token
+    return unless action_name == "create" ? params[:tickets].present? : @event&.tickets&.exists?
+
+    render_error("tickets and payments can only be managed on sola.day", status: :forbidden)
+  end
 
   def set_event
     @event = Event.find_by_id_or_legacy!(params[:id])

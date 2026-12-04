@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_03_100000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_04_100000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -750,6 +750,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_100000) do
     t.string "can_post_topic", default: "member", comment: "manager | member | everyone"
     t.string "can_publish_event", default: "everyone", comment: "manager | member | everyone"
     t.string "can_view_event", default: "everyone", comment: "manager | member | everyone"
+    t.string "can_view_social_profile", default: "member", comment: "manager | member | everyone"
     t.string "city"
     t.boolean "community_projects_enabled", default: false, null: false
     t.text "community_projects_intro"
@@ -792,6 +793,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_100000) do
     t.string "requirement_tag_list", default: [], array: true
     t.boolean "self_service_ticket_refunds", default: false, null: false
     t.jsonb "social_links", default: {}
+    t.boolean "social_profile_enabled", default: false, null: false
+    t.text "social_profile_intro"
     t.date "start_date"
     t.string "timezone"
     t.datetime "updated_at", null: false
@@ -1405,6 +1408,30 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_100000) do
     t.index ["group_id"], name: "index_shops_on_group_id", unique: true
   end
 
+  create_table "social_profiles", id: :string, force: :cascade do |t|
+    t.datetime "created_at", null: false
+    t.string "field_tags", default: [], null: false, array: true
+    t.string "group_id", null: false
+    t.string "headline"
+    t.datetime "hidden_at"
+    t.string "hidden_by_id"
+    t.text "intro"
+    t.jsonb "links", default: {}, null: false
+    t.text "offering"
+    t.datetime "published_at"
+    t.string "role_tags", default: [], null: false, array: true
+    t.text "seeking"
+    t.string "source", default: "page", null: false, comment: "page | agent"
+    t.datetime "updated_at", null: false
+    t.string "user_id", null: false
+    t.text "want_to_meet"
+    t.index ["field_tags"], name: "index_social_profiles_on_field_tags", using: :gin
+    t.index ["group_id", "published_at"], name: "index_social_profiles_on_group_id_and_published_at"
+    t.index ["group_id", "user_id"], name: "index_social_profiles_on_group_id_and_user_id", unique: true
+    t.index ["role_tags"], name: "index_social_profiles_on_role_tags", using: :gin
+    t.index ["user_id"], name: "index_social_profiles_on_user_id"
+  end
+
   create_table "stripe_events", id: :string, force: :cascade do |t|
     t.datetime "created_at", null: false
     t.integer "delivery_count", default: 1, null: false
@@ -1899,6 +1926,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_100000) do
   add_foreign_key "shipping_rates", "shops"
   add_foreign_key "shops", "groups"
   add_foreign_key "shops", "users", column: "opened_by_user_id"
+  add_foreign_key "social_profiles", "groups"
+  add_foreign_key "social_profiles", "users"
   add_foreign_key "team_memberships", "teams"
   add_foreign_key "team_memberships", "users"
   add_foreign_key "teams", "groups"

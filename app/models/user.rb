@@ -1,5 +1,6 @@
 class User < ApplicationRecord
   has_many :memberships, dependent: :delete_all
+  has_many :social_profiles, dependent: :delete_all
   has_many :stripe_settings, dependent: :destroy
   has_many :withdrawals, dependent: :destroy
   has_many :groups, through: :memberships

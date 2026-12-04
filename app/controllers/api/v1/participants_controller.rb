@@ -8,6 +8,13 @@ class Api::V1::ParticipantsController < Api::BaseController
   before_action :authenticate_optional!, only: %i[index]
   before_action :set_event, except: %i[mine registration]
 
+  # Registration, review and check-in for third-party apps (design/
+  # SOCIAL_PROFILE.md §8.5). Paid tickets stay on sola.day: create already
+  # refuses ticketed events, and destroy refuses a withdrawal that would
+  # release orders.
+  oauth_scope "events:read",  only: %i[index]
+  oauth_scope "events:write", only: %i[create update destroy approve reject check_in]
+
   # GET /api/v1/events/:event_id/participants
   #
   # Withdrawn participants are soft-deleted (status "cancelled") and must not
@@ -235,6 +242,10 @@ class Api::V1::ParticipantsController < Api::BaseController
   # create an order too). Keeping the row preserves the audit trail and lets
   # a later refund still reach the participant.
   def destroy
+    if oauth_token && @event.participants.find_by(id: params[:id])&.ticket_items&.exists?
+      return render_error("tickets and payments can only be managed on sola.day", status: :forbidden)
+    end
+
     if @event.waitlist_enabled?
       handled = @event.with_lock do
         next false unless @event.waitlist_enabled?

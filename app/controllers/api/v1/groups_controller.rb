@@ -170,6 +170,7 @@ class Api::V1::GroupsController < Api::BaseController
       :poll_enabled, :can_create_poll,
       :hackathon_enabled, :can_create_hackathon,
       :community_projects_enabled, :community_projects_intro,
+      :social_profile_enabled, :can_view_social_profile, :social_profile_intro,
       social_links: {}, group_tags: [], event_tag_list: [],
       requirement_tag_list: [], venue_tag_list: [], data: GROUP_DATA_KEYS)
 

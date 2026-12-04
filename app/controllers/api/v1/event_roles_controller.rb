@@ -1,6 +1,9 @@
 class Api::V1::EventRolesController < Api::BaseController
   before_action :set_event
 
+  oauth_scope "events:read",  only: %i[index]
+  oauth_scope "events:write", only: %i[create update destroy]
+
   # GET /api/v1/events/:event_id/event_roles
   def index
     authorize @event, :show? if @event.track&.requires_private_pass?
