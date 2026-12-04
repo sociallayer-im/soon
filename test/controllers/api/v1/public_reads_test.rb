@@ -72,13 +72,13 @@ class PublicReadsTest < ActionDispatch::IntegrationTest
     assert_not json_response.key?("current_membership"), "anonymous: no viewer row"
   end
 
-  test "group detail keeps the roster behind include=memberships" do
+  test "group detail never embeds the roster, even when asked" do
     owner = create_user
     group = create_group(owner: owner)
     get "/api/v1/groups/#{group.id}?include=memberships"
     assert_response :success
-    assert_equal "owner", json_response["memberships"].first["role"]
-    assert_not json_response["memberships"].first["user"].key?("email")
+    assert_not json_response.key?("memberships")
+    assert_equal owner.id, json_response.dig("owner", "id")
   end
 
   test "group detail carries the signed-in viewer's own membership" do

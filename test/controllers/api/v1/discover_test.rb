@@ -137,6 +137,26 @@ class DiscoverTest < ActionDispatch::IntegrationTest
     assert_not json_response["users"].first.key?("email")
   end
 
+  # The web app used to fetch the viewer's attended and starred lists (four
+  # requests) just to mark search results; the flags now come with them.
+  test "search marks events with the signed-in viewer's own state, and only then" do
+    owner = create_user
+    viewer = create_user
+    group = create_group(owner: owner)
+    event = create_event(group: group, owner: owner, status: "published", title: "Lausanne Meetup")
+    create_comment(user: viewer, item: event, comment_type: "star")
+    create_participant(event: event, user: viewer)
+
+    get "/api/v1/search", params: { keyword: "lausanne" }, headers: auth_headers(viewer)
+    hit = json_response["events"].first
+    assert hit["is_starred"]
+    assert hit["is_attending"]
+    assert_equal false, hit["is_owner"]
+
+    get "/api/v1/search", params: { keyword: "lausanne" }
+    assert_not json_response["events"].first.key?("is_starred")
+  end
+
   test "search requires a keyword of at least 2 chars" do
     get "/api/v1/search", params: { keyword: "z" }
     assert_response :success

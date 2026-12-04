@@ -120,7 +120,7 @@ class Api::V1::EventsController < Api::BaseController
   # caller manages (the dashboard inbox).
   def pending_approval
     managed = current_user.memberships.where(role: %w[manager owner]).select(:group_id)
-    scope = Event.includes(:group, :place, :venue, :owner, :track, tickets: :payment_methods)
+    scope = Event.list_columns.includes(:group, :place, :venue, :owner, :track, tickets: :payment_methods)
                  .where(status: "pending", group_id: managed).order(:start_time)
     # ?group_id= (TSID or handle) narrows the inbox to one community — the
     # community page's "Pending Requests" button. Still intersected with the
@@ -129,7 +129,7 @@ class Api::V1::EventsController < Api::BaseController
       group = Group.find_by(id: params[:group_id]) || Group.find_by(name: params[:group_id])
       scope = scope.where(group_id: group&.id)
     end
-    render_collection scope, blueprint: EventBlueprint
+    render_collection scope, blueprint: EventBlueprint, **personalization_options
   end
 
   # POST /api/v1/events/:id/approve — group manager publishes a pending event.
@@ -270,15 +270,6 @@ class Api::V1::EventsController < Api::BaseController
       (participant.payment_status.nil? || participant.payment_status == "succeeded")
   end
 
-  def personalization_options
-    return {} unless current_user
-    {
-      viewer_id: current_user.id,
-      attending_ids: current_user.participants.where(status: "attending").pluck(:event_id).to_set,
-      starred_ids: Comment.where(user_id: current_user.id, comment_type: "star", item_type: "Event", removed: false)
-                          .pluck(:item_id).to_set
-    }
-  end
 
   # A group's admins hear about events created in their group by someone else —
   # the submission they may have to review, or at minimum didn't know about.

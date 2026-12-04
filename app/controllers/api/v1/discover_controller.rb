@@ -1,7 +1,9 @@
-# Public discovery surfaces: the homepage payload and global search. Both are
-# anonymous — they only ever expose public, published content.
+# Public discovery surfaces: the homepage payload and global search. Both only
+# ever expose public, published content; search reads an optional token just to
+# mark the events the viewer is going to or starred.
 class Api::V1::DiscoverController < Api::BaseController
   skip_before_action :authenticate!
+  before_action :authenticate_optional!, only: :search
 
   # GET /api/v1/discover
   # The homepage: featured communities, popup cities, and the next public events.
@@ -67,7 +69,7 @@ class Api::V1::DiscoverController < Api::BaseController
     badge_classes = BadgeClass.where("name ILIKE :q OR title ILIKE :q", q: like).limit(10)
 
     render json: {
-      events: EventBlueprint.render_as_hash(events),
+      events: EventBlueprint.render_as_hash(events, **personalization_options),
       groups: GroupBlueprint.render_as_hash(groups),
       users: UserBlueprint.render_as_hash(users),
       badge_classes: BadgeClassBlueprint.render_as_hash(badge_classes)

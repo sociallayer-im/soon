@@ -34,18 +34,16 @@ class Api::V1::GroupsController < Api::BaseController
 
   # :id accepts a TSID or the group's slug (Group.resolve!).
   def show
-    # Personalizes in exactly one way: a member of the group sees its private
-    # team badges on the roster, an outsider sees only the public ones. Still
+    # Personalizes in exactly one way: a signed-in viewer gets their own
+    # membership (current_membership, with its private team badges). Still
     # safe to cache for anonymous callers — cache_when_anonymous! no-ops as
     # soon as there is a current_user, so a signed-in response is never stored.
     authenticate_optional!
     cache_when_anonymous!(max_age: 30)
-    # ?include=memberships keeps the old embedded roster for clients built
-    # before the roster moved to GET /groups/:id/memberships.
-    with_roster = params[:include].to_s.split(",").include?("memberships")
-    group = (with_roster ? Group.with_detail_associations : Group.with_detail_summary).resolve!(params[:id])
+    # The roster is not part of the group: pages that list members call
+    # GET /groups/:id/memberships.
+    group = Group.with_detail_summary.resolve!(params[:id])
     render json: GroupBlueprint.render(group, view: :detail,
-                                       include_memberships: with_roster,
                                        viewer_id: current_user&.id,
                                        member_group_ids: member_group_ids,
                                        managed_group_ids: managed_group_ids,

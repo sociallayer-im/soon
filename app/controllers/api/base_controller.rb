@@ -171,6 +171,19 @@ class Api::BaseController < ActionController::API
     end
   end
 
+  # The signed-in viewer's relation to each event in a list (EventBlueprint's
+  # is_attending / is_starred / is_owner). Clients used to work these out by
+  # fetching the viewer's own attended and starred lists on every page.
+  def personalization_options
+    return {} unless current_user
+    {
+      viewer_id: current_user.id,
+      attending_ids: current_user.participants.where(status: "attending").pluck(:event_id).to_set,
+      starred_ids: Comment.where(user_id: current_user.id, comment_type: "star", item_type: "Event", removed: false)
+                          .pluck(:item_id).to_set
+    }
+  end
+
   def cache_when_anonymous!(max_age:)
     return if current_user
     response.headers["Cache-Control"] = "public, max-age=#{max_age}"

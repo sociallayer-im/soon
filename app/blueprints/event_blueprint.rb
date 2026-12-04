@@ -31,7 +31,7 @@ class EventBlueprint < Blueprinter::Base
   end
 
   # Viewer flags — only emitted when the request was authenticated and the
-  # controller passed the viewer's sets (see EventsController#personalization_options).
+  # controller passed the viewer's sets (see Api::BaseController#personalization_options).
   field :is_attending, if: ->(_n, _o, options) { options.key?(:attending_ids) } do |event, options|
     options[:attending_ids].include?(event.id)
   end

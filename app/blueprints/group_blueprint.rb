@@ -58,7 +58,7 @@ class GroupBlueprint < Blueprinter::Base
   end
 
   # Full group-page payload: the card fields plus sub-resources. Only ever
-  # render this for a SINGLE group, and off Group.with_detail_associations —
+  # render this for a SINGLE group, and off Group.with_detail_summary —
   # the associations below are a per-record N+1 otherwise.
   view :detail do
     include_view :card
@@ -78,18 +78,10 @@ class GroupBlueprint < Blueprinter::Base
     # page. Pages that list members fetch GET /groups/:id/memberships; the rest
     # only need the viewer's own row, the owner and the counts below.
     field :managers_count do |group|
-      if group.memberships.loaded?
-        group.memberships.count { |m| m.role == "manager" }
-      else
-        group.memberships.where(role: "manager").count
-      end
+      group.memberships.where(role: "manager").count
     end
     association :owner, blueprint: UserBlueprint do |group|
-      if group.memberships.loaded?
-        group.memberships.find { |m| m.role == "owner" }&.user
-      else
-        group.memberships.includes(:user).find_by(role: "owner")&.user
-      end
+      group.memberships.includes(:user).find_by(role: "owner")&.user
     end
     # The signed-in viewer's own row (role, expiry, admin_notification, teams);
     # null for a non-member, absent for an anonymous request.
@@ -97,9 +89,6 @@ class GroupBlueprint < Blueprinter::Base
       if: ->(_n, _g, options) { options[:viewer_id].present? } do |group, options|
       group.memberships.includes(user: :teams).find_by(user_id: options[:viewer_id])
     end
-    # Transition only: ?include=memberships for clients built before the split.
-    association :memberships, blueprint: MembershipBlueprint,
-      if: ->(_n, _g, options) { options[:include_memberships] }
   end
 
   view :extended do

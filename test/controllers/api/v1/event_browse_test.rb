@@ -118,6 +118,20 @@ class EventBrowseTest < ActionDispatch::IntegrationTest
     assert_equal "published", pending.reload.status
   end
 
+  test "pending_approval marks events with the viewer's own state" do
+    owner = create_user
+    group = create_group(owner: owner)
+    pending = create_event(group: group, owner: owner, status: "pending")
+    create_comment(user: owner, item: pending, comment_type: "star")
+
+    get "/api/v1/events/pending_approval", headers: auth_headers(owner)
+    row = json_response["data"].first
+    assert row["is_starred"]
+    assert row["is_owner"]
+    assert_equal false, row["is_attending"]
+    assert_not row.key?("content"), "lists leave the description out"
+  end
+
   test "pending_approval narrows to one managed group by id or handle" do
     owner = create_user
     group = create_group(owner: owner)
