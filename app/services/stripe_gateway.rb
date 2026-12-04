@@ -8,6 +8,8 @@ class StripeGateway
     checkout.session.expired
     payment_intent.payment_failed
     charge.refunded
+    refund.updated
+    refund.failed
     charge.dispute.created
     charge.dispute.closed
   ].freeze
@@ -80,10 +82,6 @@ class StripeGateway
   # session first, so duplicate creation is already rare, and an orphaned
   # session simply expires — while a key would conflict on legitimate
   # recreate-after-expiry (same key, different expires_at).
-  def self.expire_checkout_session(setting, session_id)
-    ::Stripe::Checkout::Session.expire(session_id, {}, {api_key: setting.secret_key})
-  end
-
   def self.create_checkout_session(setting, ticket_item)
     event = ticket_item.event
     web = ENV.fetch("WEB_URL", "http://localhost:4001")
@@ -117,6 +115,12 @@ class StripeGateway
     )
   end
 
+  def self.expire_checkout_session(setting, session_id)
+    ::Stripe::Checkout::Session.expire(session_id, {}, { api_key: setting.secret_key })
+  rescue ::Stripe::StripeError
+    nil
+  end
+
   def self.retrieve_checkout_session(setting, session_id)
     ::Stripe::Checkout::Session.retrieve(session_id, { api_key: setting.secret_key })
   rescue ::Stripe::StripeError
@@ -135,10 +139,14 @@ class StripeGateway
 
   # ---- refunds ----
 
-  def self.create_refund(setting, payment_intent:, amount:, idempotency_key:)
+  def self.create_refund(setting, payment_intent:, amount:, idempotency_key:, metadata: nil)
     ::Stripe::Refund.create(
-      { payment_intent: payment_intent, amount: amount },
+      { payment_intent: payment_intent, amount: amount, metadata: metadata }.compact,
       { api_key: setting.secret_key, idempotency_key: idempotency_key }
     )
+  end
+
+  def self.list_refunds(setting, payment_intent:)
+    ::Stripe::Refund.list({ payment_intent: payment_intent, limit: 100 }, { api_key: setting.secret_key })
   end
 end

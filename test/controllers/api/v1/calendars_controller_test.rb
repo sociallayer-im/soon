@@ -49,10 +49,10 @@ class Api::V1::CalendarsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "group feed lists published public events as a named subscribable calendar" do
-    create_event(group: @group, owner: @owner, title: "Shown", status: "published", visibility: "normal",
-      start_time: 1.day.from_now, end_time: 1.day.from_now + 1.hour)
-    create_event(group: @group, owner: @owner, title: "Hidden Draft", status: "draft", visibility: "normal",
-      start_time: 2.days.from_now, end_time: 2.days.from_now + 1.hour)
+    create_event(group: @group, owner: @owner, title: "Shown", status: "published", visibility: "normal")
+    create_event(group: @group, owner: @owner, title: "Hidden Draft", status: "draft", visibility: "normal")
+    create_event(group: @group, owner: @owner, title: "Outside Calendar Window", status: "published",
+      visibility: "normal", start_time: 92.days.ago, end_time: 91.days.ago)
 
     get "/api/v1/groups/#{@group.id}/calendar.ics" # public, no auth
     assert_response :success

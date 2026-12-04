@@ -21,4 +21,14 @@ class ParticipantBlueprint < Blueprinter::Base
     RefundRequest.where(ticket_item_id: TicketItem.where(participant_id: participant.id).select(:id), status: %w[requested processing]).order(created_at: :desc).pick(:status)
   end
   association :user, blueprint: UserBlueprint
+
+  view :roster_export do
+    association :user, blueprint: UserBlueprint, view: :roster_contact
+  end
+
+  # The note the applicant left. Public rosters and the embedded event list
+  # stay on the default view, which omits it.
+  view :with_message do
+    field :message
+  end
 end

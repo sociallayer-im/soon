@@ -1,0 +1,65 @@
+module EventPublication
+  extend ActiveSupport::Concern
+
+  InvalidBooking = Class.new(StandardError)
+
+  private
+
+  def apply_publication_review(event, requested_status = event.status)
+    return unless event.new_record? || event.will_save_change_to_status?
+    return unless event.group
+    return if GroupPolicy.new(current_user, event.group).manage?
+
+    # Edits to a pending submission must leave the approval decision to a manager.
+    previous_status = event.status_in_database
+    if event.persisted? && previous_status == "pending"
+      event.status = previous_status
+    elsif event.group&.require_event_approval &&
+        (event.new_record? || %w[draft archived].include?(previous_status)) && requested_status != "draft"
+      event.status = "pending"
+    end
+  end
+
+  # Call inside the booking transaction. The venue lock lasts through the write.
+  # Validates that referenced venue/track belong to the event's group and, for a
+  # venue, that the requested time is actually bookable. Returns an error string
+  # or nil. Shared by create and update.
+  def reference_error(event, venue: Venue.lock.find_by(id: event.venue_id), exclude_event_ids: event.id)
+    changing_track = event.will_save_change_to_track_id?
+    if event.track_id
+      track = (changing_track ? Track.lock : Track.all).find_by(id: event.track_id)
+      return "track not found" unless track
+      return "track does not belong to this group" unless track.group_id == event.group_id
+      event.track = track
+    end
+
+    if changing_track
+      policy = EventPolicy.new(current_user, event)
+      raise Pundit::NotAuthorizedError unless policy.private_track_access?
+      if event.persisted? && !track&.requires_private_pass? &&
+          Track.private_tracks.exists?(id: event.track_id_in_database) &&
+          !GroupPolicy.new(current_user, event.group).manage?
+        raise Pundit::NotAuthorizedError
+      end
+    end
+
+    if event.venue_id
+      return "venue not found" unless venue
+      # An archived venue can't take a NEW booking, but an event already sitting
+      # in one must stay editable — otherwise archiving a venue would freeze
+      # every event booked there. venue_id_changed? is true on create and on a
+      # real venue change, false when the caller is editing something else.
+      return "venue not found" if venue.archived? && event.venue_id_changed?
+      group = Group.find_by(id: event.group_id)
+      return "venue does not belong to this group" unless group && group.venue_group_ids.include?(venue.group_id)
+      if event.max_participant && venue.capacity && event.max_participant > venue.capacity
+        return "event capacity exceeds the venue capacity"
+      end
+      ok, message = venue.check_availability(event.start_time, event.end_time, event.timezone,
+        exclude_event_ids)
+      return message unless ok
+    end
+
+    nil
+  end
+end

@@ -25,6 +25,9 @@ class Api::V1::StripeWebhooksController < Api::BaseController
     StripeWebhookJob.perform_later(event.id)
     render json: { result: "ok" }
   rescue ActiveRecord::RecordNotUnique
+    duplicate = StripeEvent.find_by!(id: event.id, stripe_setting_id: setting.id)
+    duplicate.increment!(:delivery_count)
+    StripeWebhookJob.perform_later(duplicate.id) unless duplicate.processed_at
     render json: { result: "ok", message: "duplicate delivery" }
   rescue ::Stripe::SignatureVerificationError, JSON::ParserError
     head :bad_request

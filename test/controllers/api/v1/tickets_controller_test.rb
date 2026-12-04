@@ -9,6 +9,26 @@ class Api::V1::TicketsControllerTest < ActionDispatch::IntegrationTest
 
   # ---------------------------------------------------------------- rsvp
 
+  test "rsvp on a membership_card ticket records the group and grants the membership" do
+    ticket = create_ticket(event: @event, group_id: @group.id, ticket_type: "membership_card",
+      membership_duration_days: 30)
+    buyer = create_user
+
+    post "/api/v1/events/#{@event.id}/tickets/#{ticket.id}/rsvp", headers: auth_headers(buyer)
+    assert_response :success
+
+    item = TicketItem.find(json_response["ticket_item"]["id"])
+    assert_equal "membership_card", item.ticket_type
+    assert_equal @group.id, item.group_id
+    membership = @group.memberships.find_by(user: buyer)
+    assert membership, "a paid-for (here: free) membership card must grant a membership"
+
+    # A repeat confirmation (e.g. a re-delivered webhook) must not extend it again.
+    expires = membership.reload.try(:expires_at)
+    TicketItem.find(item.id).confirm_payment!
+    assert_equal expires, membership.reload.try(:expires_at)
+  end
+
   test "rsvp on a free ticket succeeds immediately with amount 0" do
     ticket = create_ticket(event: @event)
     buyer = create_user(email: "buyer@test.com")
@@ -43,6 +63,42 @@ class Api::V1::TicketsControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_equal "attending", json_response["participant"]["status"]
     assert_equal 0, json_response["ticket_item"]["amount"]
+  end
+
+  test "rsvp with an application form but no approval admits the buyer and keeps the answers" do
+    ticket = create_ticket(event: @event)
+    buyer = create_user
+    form = create_form
+    field = create_form_field(form: form, required: true, for_admin: false)
+    @event.update!(form_id: form.id)
+
+    post "/api/v1/events/#{@event.id}/tickets/#{ticket.id}/rsvp",
+      params: { answers: [{ field_id: field.id, value: "XL" }] }, headers: auth_headers(buyer)
+    assert_response :success
+    assert_equal "attending", json_response["participant"]["status"]
+    submission = FormSubmission.find_by(form_id: form.id, user_id: buyer.id)
+    assert_equal "approved", submission.status
+    assert_equal ["XL"], submission.form_answers.map(&:value)
+
+    # Required questions are still enforced without approval.
+    other = create_user
+    post "/api/v1/events/#{@event.id}/tickets/#{ticket.id}/rsvp", headers: auth_headers(other)
+    assert_response :unprocessable_entity
+  end
+
+  test "rsvp with an application form and require_approval stays pending" do
+    @event.update!(require_approval: true)
+    ticket = create_ticket(event: @event)
+    buyer = create_user
+    form = create_form
+    field = create_form_field(form: form)
+    @event.update!(form_id: form.id)
+
+    post "/api/v1/events/#{@event.id}/tickets/#{ticket.id}/rsvp",
+      params: { answers: [{ field_id: field.id, value: "pls" }] }, headers: auth_headers(buyer)
+    assert_response :success
+    assert_equal "pending", json_response["participant"]["status"]
+    assert_equal "pending", FormSubmission.find_by(form_id: form.id, user_id: buyer.id).status
   end
 
   test "rsvp rolls back atomically when a later step fails after the ticket_item saved" do
@@ -171,7 +227,7 @@ class Api::V1::TicketsControllerTest < ActionDispatch::IntegrationTest
                           payment_methods_attributes: [{ chain: "stripe", kind: "fiat", price: 2500, stripe_setting_id: foreign.id }] } },
       headers: auth_headers(interloper)
     assert_response :unprocessable_entity
-    assert_match "unavailable for this event", json_response["error"]
+    assert_match "belong to the event owner", json_response["error"]
 
     # The same price is fine on a crypto method — the floor is card-only.
     post "/api/v1/events/#{@event.id}/tickets",
@@ -413,7 +469,7 @@ class Api::V1::TicketsControllerTest < ActionDispatch::IntegrationTest
 
     post "/api/v1/events/#{@event.id}/tickets/#{ticket.id}/rsvp", headers: auth_headers(buyer)
     assert_response :unprocessable_entity
-    assert_match "活动尚未开放报名或报名已结束", json_response["error"]
+    assert_match "event closed", json_response["error"]
   end
 
   test "rsvp rejects once venue capacity is exceeded" do
@@ -425,7 +481,7 @@ class Api::V1::TicketsControllerTest < ActionDispatch::IntegrationTest
 
     post "/api/v1/events/#{@event.id}/tickets/#{ticket.id}/rsvp", headers: auth_headers(buyer)
     assert_response :unprocessable_entity
-    assert_match "event is full", json_response["error"]
+    assert_match "exceed venue capacity", json_response["error"]
   end
 
   test "rsvp revives a cancelled participant instead of creating a duplicate row" do
@@ -662,7 +718,7 @@ class Api::V1::TicketsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "pending", second_item.status
     # Still one participant row, reused — (user, event) is unique.
     assert_equal 1, Participant.where(event: @event, user: buyer).count
-    assert_equal "awaiting_payment", Participant.find_by(event: @event, user: buyer).status
+    assert_equal "attending", Participant.find_by(event: @event, user: buyer).status
   end
 
   test "withdrawing from a free ticket event lets the person register again" do
@@ -1166,7 +1222,7 @@ class Api::V1::TicketsControllerTest < ActionDispatch::IntegrationTest
     post "/api/v1/events/#{@event.id}/tickets/#{ticket.id}/rsvp",
       params: { payment_method_id: pm.id }, headers: auth_headers(buyer)
     ticket_item = TicketItem.find(json_response["ticket_item"]["id"])
-    assert_equal 0, @event.reload.participant_count
+    assert_equal 1, @event.reload.participant_count
 
     post "/api/v1/tickets/cancel_unpaid_item",
       params: { chain: ticket_item.chain, product_id: ticket_item.event_id, item_id: ticket_item.id },

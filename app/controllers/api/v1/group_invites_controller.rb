@@ -16,10 +16,20 @@ class Api::V1::GroupInvitesController < Api::BaseController
 
   # GET /api/v1/group_invites/pending
   def pending
-    invites = GroupInvite.where(status: "sending").where("expires_at IS NULL OR expires_at > ?", Time.current)
-    recipient = GroupInvite.where(receiver_id: current_user.id)
-    recipient = recipient.or(GroupInvite.where(receiver_address_type: "email", receiver_address: current_user.email)) if current_user.email.present?
-    invites = invites.merge(recipient).includes(:group, :sender)
+    roles = current_user.memberships.active.where(active: [true, nil]).pluck(:group_id, :role).to_h
+    seen_groups = Set.new
+    # Email invites to the signed-in address, and recipient-confirmed invites
+    # addressed to this account directly.
+    addressed = GroupInvite.where(status: "sending", receiver_id: current_user.id)
+                           .where("expires_at IS NULL OR expires_at > ?", Time.current)
+    invites = GroupInvite.pending_for_email(current_user.email).or(addressed).includes(:group, :sender)
+                         .sort_by { |invite| [-GroupInvite::ROLE_RANK.fetch(invite.role), -invite.created_at.to_f, invite.id] }
+                         .select do |invite|
+      next true unless invite.membership_only?
+
+      current_rank = GroupInvite::ROLE_RANK.fetch(roles[invite.group_id], -1)
+      GroupInvite::ROLE_RANK.fetch(invite.role) > current_rank && seen_groups.add?(invite.group_id)
+    end
     render json: GroupInviteBlueprint.render(invites)
   end
 
@@ -61,9 +71,15 @@ class Api::V1::GroupInvitesController < Api::BaseController
     authorize @group, :update?, policy_class: GroupPolicy
 
     role = params[:role].presence || "member"
-    receivers = Array(params[:receivers]).map { |a| a.to_s.strip }.reject(&:blank?).uniq
-    return render_error("at least one receiver is required") if receivers.empty?
+    if role == "owner" && !group_owner?
+      return render_error("only an owner can grant the owner role", status: :forbidden)
+    end
+    receivers = params[:receivers]
+    unless receivers.is_a?(Array) && receivers.present?
+      return render_error("provide at least one recipient")
+    end
     return render_error("maximum 50 receivers") if receivers.length > 50
+
     results = receivers.map { |address| send_invite_to(address, role) }
     render json: { results: results }
   end
@@ -71,9 +87,8 @@ class Api::V1::GroupInvitesController < Api::BaseController
   # DELETE /api/v1/groups/:group_id/group_invites/:id
   def destroy
     authorize @invite, :cancel?
-    @invite.with_lock do
-      return render_error("该邀请或申请已处理，请刷新", status: :conflict) unless @invite.status.in?(%w[sending requesting])
-      @invite.update!(status: "cancelled")
+    unless record_invite_end!("cancelled", from: %w[sending requesting])
+      return render_error("该邀请或申请已处理，请刷新", status: :conflict)
     end
     head :no_content
   end
@@ -81,7 +96,7 @@ class Api::V1::GroupInvitesController < Api::BaseController
   # POST /api/v1/groups/:group_id/group_invites/:id/revoke
   def revoke
     authorize @invite, :revoke?
-    @invite.update(status: "revoked")
+    record_invite_end!("revoked")
     render json: GroupInviteBlueprint.render(@invite)
   end
 
@@ -89,16 +104,20 @@ class Api::V1::GroupInvitesController < Api::BaseController
   #
   # Recipient accepts an email invite.
   def accept
-    recipient = @invite.receiver_id == current_user.id ||
-      (@invite.receiver_address_type == "email" && current_user.email.present? && @invite.receiver_address == current_user.email)
-    @invite.with_lock do
-      unless @invite.status == "sending" && recipient
-        return render_error("invite is not for this user")
+    @group.with_lock do
+      @invite.reload(lock: true)
+      unless @invite.accepted? && @invite.receiver_id == current_user.id
+        recipient = @invite.receiver_id == current_user.id || @invite.email_recipient?(current_user.email)
+        unless @invite.sending? && recipient
+          return render_error("invite is not for this user or is no longer available")
+        end
+        return render_error("invite expired") if @invite.expired?
+
+        @invite.accept!(current_user)
       end
-      return render_error("invite expired") if @invite.expired?
-      @invite.accept!(current_user)
+      GroupInvite.clear_redundant_membership_invites!(@group, current_user)
+      render json: GroupInviteBlueprint.render(@invite)
     end
-    render json: GroupInviteBlueprint.render(@invite)
   end
 
   # POST /api/v1/groups/:group_id/group_invites/:id/accept_request
@@ -107,10 +126,14 @@ class Api::V1::GroupInvitesController < Api::BaseController
   # whoever requested (@invite.receiver_id), not the approving manager.
   def accept_request
     authorize @group, :update?, policy_class: GroupPolicy
-    @invite.with_lock do
+    @group.with_lock do
+      @invite.reload(lock: true)
       return render_error("invite is not a pending request", status: :conflict) unless @invite.status == "requesting"
       return render_error("request expired") if @invite.expired?
-      @invite.accept!(User.find(@invite.receiver_id))
+
+      user = User.find(@invite.receiver_id)
+      @invite.accept!(user)
+      GroupInvite.clear_redundant_membership_invites!(@group, user)
     end
     render json: GroupInviteBlueprint.render(@invite)
   end
@@ -140,6 +163,9 @@ class Api::V1::GroupInvitesController < Api::BaseController
     authorize @group, :update?, policy_class: GroupPolicy
 
     role = params[:role].presence || "member"
+    if role == "owner" && !group_owner?
+      return render_error("only an owner can grant the owner role", status: :forbidden)
+    end
     code = SecureRandom.alphanumeric(8).upcase
     invite = GroupInvite.create(
       group: @group, sender: current_user, role: role,
@@ -153,21 +179,41 @@ class Api::V1::GroupInvitesController < Api::BaseController
   def accept_with_code
     invite = @group.group_invites.find_by(receiver_address_type: "code", receiver_address: params[:code])
     return render_error("invalid code") unless invite
-    return render_error("invalid code") unless invite.status == "sending"
+    # Codes are reusable and stay "sending" while live; revoke/destroy move them
+    # to revoked/cancelled, and a code in any other state must stop working.
+    return render_error("code revoked") unless invite.sending?
     return render_error("code expired") if invite.expired?
 
-    existing = @group.memberships.active.exists?(user_id: current_user.id)
-    membership = @group.memberships.find_by(user_id: current_user.id)
-    unless membership && GroupInvite::ROLE_RANK.fetch(membership.role) >= GroupInvite::ROLE_RANK.fetch(invite.role)
+    @group.with_lock do
+      return render_error("membership exists") if @group.memberships.exists?(user_id: current_user.id)
+
       @group.add_member(current_user.id, invite.role)
+      GroupInvite.clear_redundant_membership_invites!(@group, current_user)
     end
-    action = existing ? "group_invite/update_role" : "group_invite/add_member"
-    Activity.create(item: invite, initiator: current_user, action: action,
+    Activity.create(item: invite, initiator: current_user, action: "group_invite/add_member",
       payload: { group_name: @group.name, group_display_name: @group.display_name })
     render json: GroupInviteBlueprint.render(invite)
   end
 
   private
+
+  # Returns false when `from` is given and the invite has already moved on.
+  def record_invite_end!(status, from: nil)
+    @invite.with_lock do
+      next true if @invite.status == status
+      next false if from && !from.include?(@invite.status)
+
+      previous_status = @invite.status
+      @invite.update!(status: status)
+      Activity.create!(item: @invite, initiator: current_user, action: "group_invite/#{status}_recorded",
+        payload: { group_id: @invite.group_id, previous_status: previous_status, status: status })
+      true
+    end
+  end
+
+  def group_owner?
+    current_user.memberships.exists?(group: @group, role: "owner")
+  end
 
   def set_group
     @group = Group.find(params[:group_id])
@@ -182,6 +228,23 @@ class Api::V1::GroupInvitesController < Api::BaseController
   end
 
   def send_invite_to(address, role)
+    unless address.is_a?(String) && address.strip.present?
+      return { address: address, result: "error", message: "invalid receiver" }
+    end
+
+    original_address = address
+    address = address.strip
+    if address.include?("@")
+      address = address.downcase
+      local, domain = address.split("@", 2)
+      valid_email = address.bytesize <= 254 && local.bytesize <= 64 &&
+        !local.start_with?(".") && !local.end_with?(".") && !local.include?("..") &&
+        address.match?(URI::MailTo::EMAIL_REGEXP) && domain.include?(".") &&
+        domain.split(".").all? { |label| label.bytesize <= 63 }
+      unless valid_email
+        return { address: original_address, result: "error", message: "invalid email address" }
+      end
+    end
     # Normalized with the SAME rules sign-in uses (PhoneNumber ⊂ AuthController)
     # — the invite has to match users.phone verbatim for auto-join to find it.
     phone = PhoneNumber.normalize(address)
@@ -189,11 +252,15 @@ class Api::V1::GroupInvitesController < Api::BaseController
     # all digits, and a user NAMED "13800138000" must not intercept an invite
     # meant for whoever owns that number.
     user = User.find_by(phone: phone) if phone
-    unless phone && ActiveModel::Type::Boolean.new.cast(params[:require_confirmation])
-      user ||= User.find_by(id: address) || User.find_by(name: address) || User.find_by(email: address.downcase) || User.find_by(eth: address)
+    confirm = ActiveModel::Type::Boolean.new.cast(params[:require_confirmation])
+    unless phone && confirm
+      user ||= User.find_by(name: address) || User.find_by(email: address) || User.find_by(eth: address)
+      user ||= User.find_by(id: address)
     end
 
-    if user && ActiveModel::Type::Boolean.new.cast(params[:require_confirmation])
+    # Recipient-confirmed: the person is asked rather than added, and joins
+    # when they accept (GroupInvite#accept!).
+    if user && confirm
       return { address: address, result: "already_member" } if @group.memberships.active.exists?(user_id: user.id)
       invite = @group.group_invites.where(receiver_id: user.id, status: "sending").where("expires_at IS NULL OR expires_at > ?", Time.current).first
       unless invite
@@ -209,13 +276,13 @@ class Api::V1::GroupInvitesController < Api::BaseController
     if user
       membership = @group.memberships.find_by(user_id: user.id)
       if membership && membership.role == "member" && role != "member"
-        membership.skip_site_notification = true # legacy Activity below already notifies this user
+        membership.skip_site_notification = true # the Activity below already notifies this user
         membership.update!(role: role)
         Activity.create(item: membership, initiator: current_user, action: "group_invite/update_role", receiver: user,
           payload: { message: params[:message], group_name: @group.name, group_display_name: @group.display_name })
         return { address: address, result: "role_updated" }
       elsif membership
-        return { address: address, result: "error", message: "membership exists" }
+        return { address: address, result: "already_member" }
       else
         membership = @group.add_member(user.id, role)
         Activity.create(item: membership, initiator: current_user, action: "group_invite/send", receiver: user,
@@ -223,21 +290,21 @@ class Api::V1::GroupInvitesController < Api::BaseController
         return { address: address, result: "added" }
       end
     elsif address.to_s.include?("@")
-      address = address.downcase
-      return { address: address, result: "error", message: "invalid email" } unless address.match?(URI::MailTo::EMAIL_REGEXP)
-      if @group.group_invites.pending_for_email(address).exists?
-        return { address: address, result: "invited" }
+      @group.with_lock do
+        existing = @group.group_invites.pending_for_email(address).where(ticket_id: nil, badge_id: nil, badge_class_id: nil).first
+        return { address: address, result: "already_invited", role: existing.role } if existing
+
+        invite = @group.group_invites.create!(
+          sender: current_user, role: role,
+          receiver_address_type: "email", receiver_address: address,
+          status: "sending", expires_at: INVITE_TTL.from_now,
+          message: params[:message]
+        )
+        GroupMailer.invite(invite_id: invite.id).deliver_later
       end
-      invite = GroupInvite.create!(
-        group: @group, sender: current_user, role: role,
-        receiver_address_type: "email", receiver_address: address,
-        status: "sending", expires_at: INVITE_TTL.from_now,
-        message: params[:message]
-      )
-      GroupMailer.invite(invite_id: invite.id).deliver_later
       return { address: address, result: "invited" }
     elsif phone
-      if ActiveModel::Type::Boolean.new.cast(params[:require_confirmation])
+      if confirm
         return { address: address, result: "error", message: "no registered user with this phone number" }
       end
       # Re-importing a list that overlaps the last one is the normal case —

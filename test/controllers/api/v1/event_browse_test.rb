@@ -118,6 +118,45 @@ class EventBrowseTest < ActionDispatch::IntegrationTest
     assert_equal "published", pending.reload.status
   end
 
+  test "pending_approval marks events with the viewer's own state" do
+    owner = create_user
+    group = create_group(owner: owner)
+    pending = create_event(group: group, owner: owner, status: "pending")
+    create_comment(user: owner, item: pending, comment_type: "star")
+
+    get "/api/v1/events/pending_approval", headers: auth_headers(owner)
+    row = json_response["data"].first
+    assert row["is_starred"]
+    assert row["is_owner"]
+    assert_equal false, row["is_attending"]
+    assert_not row.key?("content"), "lists leave the description out"
+  end
+
+  test "pending_approval narrows to one managed group by id or handle" do
+    owner = create_user
+    group = create_group(owner: owner)
+    other = create_group(owner: owner)
+    mine = create_event(group: group, owner: owner, status: "pending")
+    theirs = create_event(group: other, owner: owner, status: "pending")
+
+    get "/api/v1/events/pending_approval", headers: auth_headers(owner)
+    assert_equal [mine.id, theirs.id].sort, json_response["data"].map { |e| e["id"] }.sort
+
+    [group.id, group.name].each do |key|
+      get "/api/v1/events/pending_approval", params: { group_id: key }, headers: auth_headers(owner)
+      assert_response :success
+      assert_equal [mine.id], json_response["data"].map { |e| e["id"] }, "group_id=#{key}"
+    end
+
+    stranger_group = create_group(owner: create_user)
+    create_event(group: stranger_group, owner: stranger_group.memberships.first.user, status: "pending")
+    get "/api/v1/events/pending_approval", params: { group_id: stranger_group.id }, headers: auth_headers(owner)
+    assert_empty json_response["data"], "an unmanaged group yields nothing"
+
+    get "/api/v1/events/pending_approval", params: { group_id: "no-such-group" }, headers: auth_headers(owner)
+    assert_empty json_response["data"]
+  end
+
   test "manager can check in a participant" do
     owner = create_user
     attendee = create_user

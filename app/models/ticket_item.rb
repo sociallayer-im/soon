@@ -50,6 +50,10 @@ class TicketItem < ApplicationRecord
 
   enum :auth_type, { free: "free", payment: "payment", badge: "badge", invite: "invite" }
 
+  scope :awaiting_registration_approval, -> {
+    joins(:participant).where(status: %w[pending succeeded], participants: { status: "pending" })
+  }
+
   # Every status change funnels through here so the allowed-transition table
   # is actually enforced — nothing else may write `status`.
   #
@@ -60,21 +64,23 @@ class TicketItem < ApplicationRecord
   # everything in attrs is written as a column, so a stray audit field there
   # raises UnknownAttributeError from inside a payment.
   def transition!(to, source: "system", actor: nil, reason: nil, action: nil, metadata: {}, **attrs)
-    to = to.to_s
-    from = status
-    unless TRANSITIONS.fetch(status, []).include?(to)
-      raise InvalidTransition, "ticket_item #{id}: #{status} → #{to}"
-    end
-    if status == "succeeded" && to == "cancelled" && amount.to_i.positive?
-      raise InvalidTransition, "ticket_item #{id} was paid — refund it instead of cancelling"
-    end
-    update!(attrs.merge(status: to))
+    with_lock do
+      to = to.to_s
+      from = status
+      unless TRANSITIONS.fetch(status, []).include?(to)
+        raise InvalidTransition, "ticket_item #{id}: #{status} → #{to}"
+      end
+      if status == "succeeded" && to == "cancelled" && amount.to_i.positive?
+        raise InvalidTransition, "ticket_item #{id} was paid — refund it instead of cancelling"
+      end
+      update!(attrs.merge(status: to))
 
-    Ticketing::Activity.record!(
-      self, action || Ticketing::Activity.action_for_transition(from, to),
-      source: source, from: from, to: to, actor: actor, reason: reason,
-      **{ provider: payment_provider, amount: amount, currency: currency }.merge(metadata)
-    )
+      Ticketing::Activity.record!(
+        self, action || Ticketing::Activity.action_for_transition(from, to),
+        source: source, from: from, to: to, actor: actor, reason: reason,
+        **{ provider: payment_provider, amount: amount, currency: currency }.merge(metadata)
+      )
+    end
   end
 
   # Non-transition events worth remembering: a retry, a rejected callback, a
@@ -84,61 +90,149 @@ class TicketItem < ApplicationRecord
     Ticketing::Activity.record!(self, action, source: source, actor: actor, reason: reason, **metadata)
   end
 
+  scope :active_group_passes, ->(user_id, group_id) {
+    where(user_id: user_id, group_id: group_id, ticket_type: "group",
+      status: %w[succeeded partially_refunded], group_pass_revoked_at: nil).includes(:ticket)
+  }
+
+  scope :with_private_track_grants, -> { where("cardinality(ticket_items.private_track_ids) > 0") }
+
+  attr_writer :private_track_grant_snapshot
+
+  before_validation :assign_private_track_grants, on: :create, if: -> { ticket_type == "group" }
+
+  def assign_private_track_grants
+    return unless ticket
+
+    self.private_track_scope_ids = @private_track_grant_snapshot || ticket.private_track_ids
+    self.private_track_ids = private_track_scope_ids if private_track_ids.empty?
+  end
+  private :assign_private_track_grants
+
   # Only meaningful for group tickets: checks whether this ticket's date/track
   # restrictions grant access to a specific event within the group.
   def check_permission(event)
     return false unless ticket_type == "group"
 
-    tz = event.group.timezone.presence || "UTC"
+    return false unless group_id == event.group_id && event.start_time && event.end_time
+
+    group_zone = event.group.timezone.presence
+    group_zone = "Asia/Hong_Kong" if group_zone == "Hongkong"
+    tz = ActiveSupport::TimeZone[group_zone || "UTC"] || ActiveSupport::TimeZone[event.event_timezone]
     event_period = (event.start_time.in_time_zone(tz).to_date..event.end_time.in_time_zone(tz).to_date)
 
-    if ticket.start_date.present?
-      return false unless (ticket.start_date..ticket.end_date).overlaps?(event_period)
-    elsif ticket.days_allowed.present?
-      return false unless ticket.days_allowed.any? { |day| event_period.include?(day) }
+    return false unless ticket.group_pass_covers_dates?(event_period)
+
+    if private_track_scope_ids.present?
+      return false unless private_track_scope_ids.include?(event.track_id.to_s)
     end
 
-    # todo : use track_id
     if ticket.tracks_allowed.present?
-      return false unless ticket.tracks_allowed.intersect?(event.tags)
+      event_tracks = Array(event.tags) + [event.track_id.to_s].reject(&:empty?)
+      return false unless ticket.tracks_allowed.intersect?(event_tracks)
     end
 
     true
   end
 
-  def cancel(source: "api", actor: nil)
-    close!("cancelled", source: source, actor: actor)
+  def self_service_deadline
+    start = event&.local_start
+    return unless ticket_type == "event" && start
+
+    date = start.to_date - 1
+    start.time_zone.local(date.year, date.month, date.day)
+  end
+
+  def cancel_free_ticket!(actor:, deadline:)
+    event&.lock!
+    holder = participant
+    transition!(:cancelled, source: "api", actor: actor, metadata: { self_service: true, deadline: deadline })
+    release_resources!
+    settle_participant!(holder) do
+      notify_self_service_cancellation(holder)
+    end
+  end
+
+  # An InvalidTransition so callers that already turn a refused move into a
+  # user-facing error (registration review, webhooks) handle it the same way.
+  PaymentStillOpen = Class.new(InvalidTransition)
+
+  def cancel(source: "api", actor: nil, provider_closed: false)
+    with_lock do
+      next unless status == "pending"
+
+      if !provider_closed && %w[stripe wechat].include?(payment_provider) &&
+          (provider_ref.present? || payment_provider == "wechat")
+        outcome = Ticketing::PaymentClosure.check(self, record_payment: false)
+        unless outcome == :closed
+          raise PaymentStillOpen, "payment could not be closed; check the order status and retry"
+        end
+      end
+      close!("cancelled", source: source, actor: actor)
+    end
   end
 
   def timeout(source: "sweeper")
     close!("timeout", source: source)
   end
 
+  def private_track_payment_denied?
+    event && !EventPolicy.new(user, event).private_track_access?
+  end
+
+  def accepts_payment_confirmation?
+    status == "pending" || (%w[cancelled timeout].include?(status) &&
+      (private_track_payment_blocked_at? || event&.cancellation_started?))
+  end
+
   # Confirms payment on every rail (crypto verify_payment, webhook
   # set_payment_status, and stripe_callback all funnel through here) so the
   # succeed-side effects can't drift between paths. Verification of the payment
   # itself happens in the controller before this is called.
-  def confirm_payment!(**options)
-    (event || self).with_lock do
-      with_lock { confirm_payment_locked!(**options) }
-    end
-  end
-
-  private def confirm_payment_locked!(txhash: nil, sender_address: nil, source: "system", actor: nil)
-    raise InvalidTransition, "registration is awaiting approval" if participant&.status == "pending" || !inventory_reserved?
+  def confirm_payment!(txhash: nil, sender_address: nil, source: "system", actor: nil)
     attrs = { paid_at: Time.current }
     attrs[:txhash] = txhash if txhash.present?
     attrs[:sender_address] = sender_address if sender_address.present?
+    # Read before with_lock: its reload resets previously_new_record?.
+    just_created = previously_new_record?
 
-    newly_paid = participant && participant.payment_status != "succeeded"
-    # membership_card's grant EXTENDS on every call — unlike the "group"
-    # branch below, it has no exists?-based idempotency to fall back on — so
-    # it must only run on the transition that actually pays this order, not
-    # on a repeat webhook/callback for an order that was already succeeded
-    # (Stripe and friends deliver webhooks at-least-once; this method is
-    # explicitly written to tolerate repeat calls, see newly_paid above).
-    first_confirmation = status != "succeeded"
-    transaction do
+    with_lock do
+      if event&.cancellation_started?
+        return unless %w[pending cancelled timeout].include?(status)
+
+        previous = status
+        if previous == "pending"
+          transition!(:succeeded, source: source, actor: actor, **attrs)
+        else
+          # Confirmed funds can arrive after a local timeout or cancellation.
+          # Keep them refundable, even after the reservation has been released.
+          update!(attrs.merge(status: "succeeded"))
+        end
+        record_activity!("payment_received_after_event_cancellation", source: source, actor: actor,
+          previous_status: previous, transaction_id: txhash)
+        Activity.create!(item: event, initiator: actor || user || event.owner, receiver: event.owner,
+          action: "event/late_payment_requires_refund", payload: { ticket_item_id: id, event_id: event_id })
+        return
+      end
+
+      return if private_track_payment_blocked_at? && !accepts_payment_confirmation?
+      if accepts_payment_confirmation? && (private_track_payment_blocked_at? || private_track_payment_denied?)
+        record_payment_without_track_access!(attrs, source: source, actor: actor)
+        return
+      end
+
+      newly_paid = participant && participant.payment_status != "succeeded"
+      # membership_card's grant EXTENDS on every call — unlike the "group"
+      # branch below, it has no exists?-based idempotency to fall back on — so
+      # it must only run on the transition that actually pays this order, not
+      # on a repeat webhook/callback for an order that was already succeeded
+      # (Stripe and friends deliver webhooks at-least-once; this method is
+      # explicitly written to tolerate repeat calls, see newly_paid above).
+      # A free order is created already succeeded and confirmed once, on the
+      # same instance, straight after its INSERT — that is its first
+      # confirmation too, or a free membership_card would never grant anything.
+      # Repeat webhooks load a fresh record, where previously_new_record? is false.
+      first_confirmation = status != "succeeded" || just_created
       if status == "succeeded"
         # Already-paid items (free path creates them succeeded directly, and
         # this also runs for the confirm side effects) just take the attrs.
@@ -154,12 +248,13 @@ class TicketItem < ApplicationRecord
       if participant
         participant.refresh_payment_status!
         participant.transition!(:attending, payment_due_at: nil) if participant.status == "awaiting_payment"
+        participant.notify_registration!(initiator: actor || user)
       end
+      # Only on the first confirmation — a repeat webhook/callback for an
+      # already-succeeded purchase shouldn't re-email the buyer.
+      EventMailer.ticket_purchased(participant_id: participant.id).deliver_later if newly_paid && participant.seated?
+      notify_group_owner
     end
-    # Only on the first confirmation — a repeat webhook/callback for an
-    # already-succeeded purchase shouldn't re-email the buyer.
-    EventMailer.ticket_purchased(participant_id: participant.id).deliver_later if newly_paid
-    notify_group_owner
   end
 
   def notify_group_owner
@@ -175,20 +270,40 @@ class TicketItem < ApplicationRecord
 
   private
 
+  def record_payment_without_track_access!(attrs, source:, actor:)
+    event.lock!
+    previous = status
+    holder = participant
+    paid = attrs.merge(participant_id: nil, private_track_payment_blocked_at: private_track_payment_blocked_at || Time.current)
+    if status == "pending"
+      transition!(:succeeded, source: source, actor: actor, **paid)
+    else
+      update!(paid.merge(status: "succeeded"))
+    end
+    release_resources!
+    settle_participant!(holder) { event.promote_waitlist!(initiator: actor || event.owner) }
+    ticketing_activities.create!(action: "payment_received_without_private_track_access",
+      source: source, actor: actor, metadata: { previous_status: previous, transaction_id: txhash })
+    Activity.create!(item: event, initiator: actor || user || event.owner, receiver: event.owner,
+      action: "event/late_payment_requires_refund", payload: { ticket_item_id: id, event_id: event_id })
+  end
+
   # Shared teardown for cancel/timeout: releases the reserved ticket unit and
   # refunds the coupon usage consumed at RSVP. The seat is NOT given back here
   # — that follows the participant's status, in Participant#sync_event_seat!.
   def close!(new_status, source: "system", actor: nil)
-    (event || self).with_lock do
-      with_lock do
-        return if status == new_status
-        PendingPaymentClosure.call(self) if status == "pending" && new_status == "cancelled"
-        closing_participant = participant
-        transition!(new_status, source: source, actor: actor, participant_id: nil)
-        release_resources!
-        # Another paid/live order retains the participant's registration.
-        settle_participant!(closing_participant, reason: new_status)
-      end
+    with_lock do
+      next unless status == "pending"
+
+      event&.lock!
+      closing_participant = participant
+      transition!(new_status, source: source, actor: actor, participant_id: nil)
+      release_resources!
+      # Withdraw the person only when this was their LAST live order. They may
+      # hold several for one event (a second ticket type, a re-purchase after
+      # an abandoned checkout); cancelling one used to flip the participant to
+      # cancelled outright, dropping an attendance they had already paid for.
+      settle_participant!(closing_participant, reason: new_status)
     end
   end
 
@@ -198,12 +313,15 @@ class TicketItem < ApplicationRecord
   public def settle_participant!(target = participant, reason: nil)
     return unless target
 
-    live = TicketItem.where(participant_id: target.id, status: %w[pending succeeded partially_refunded disputed])
-                     .where.not(id: id)
-    if live.none? && !target.cancelled? && target.status != "declined"
-      target.transition!(:cancelled, cancellation_reason: reason, payment_due_at: nil)
-    else
-      target.refresh_payment_status!
+    target.with_lock do
+      live = TicketItem.where(participant_id: target.id, status: %w[pending succeeded partially_refunded disputed])
+                       .where.not(id: id)
+      if live.none? && !target.status.in?(%w[cancelled declined])
+        target.transition!(:cancelled, cancellation_reason: reason, payment_due_at: nil)
+        yield if block_given?
+      else
+        target.refresh_payment_status!
+      end
     end
   end
 
@@ -212,24 +330,48 @@ class TicketItem < ApplicationRecord
   # releases the seat/coupon/count, cancels the participant, and revokes a
   # group-ticket auto-join membership; a partial refund moves money only.
   public def apply_refund_success!(refund, source: "webhook")
-    transaction do
+    with_lock do
+      next if refund.reload.status == "succeeded"
+
+      event&.lock! if refund.full_refund
       refund.update!(status: "succeeded")
       if refund.full_refund
         holder = participant
         transition!(:refunded, source: source, reason: refund.reason, metadata: { refund_id: refund.id })
         release_resources!
-        settle_participant!(holder)
+        settle_participant!(holder) do
+          notify_self_service_cancellation(holder, refund: refund) if refund.self_service?
+        end
         revoke_purchase_membership!
+        if ticket_type == "group" && user_id && group&.tracks&.private_tracks&.exists?
+          ActiveRecord.after_all_transactions_commit do
+            PrivateTrackPaymentClosureJob.perform_later(group_id: group_id, user_ids: [user_id])
+          end
+        end
       else
         transition!(:partially_refunded, source: source, reason: refund.reason, metadata: { refund_id: refund.id })
       end
     end
   end
 
+  def notify_self_service_cancellation(holder, refund: nil)
+    cancelled_at = holder.cancelled_at.iso8601
+    Activity.create!(item: holder, initiator: user, action: "registration/withdrawal_recorded",
+      payload: { event_id: event_id, user_id: user_id, status: "cancelled",
+        self_service: true, ticket_item_id: id, refund_id: refund&.id })
+    ActiveRecord.after_all_transactions_commit do
+      EventMailer.self_service_cancellation(ticket_item_id: id, participant_id: holder.id,
+        cancelled_at: cancelled_at, refund_id: refund&.id).deliver_later
+    end
+  end
+  private :notify_self_service_cancellation
+
   # Only the plain membership the purchase auto-join created — never an
   # owner/manager role the user holds for other reasons.
   public def revoke_purchase_membership!
     return unless ticket_type == "group" && group
+
+    return if TicketItem.active_group_passes(user_id, group.id).exists?
 
     group.memberships.find_by(user_id: user_id, role: "member")&.destroy
   end
@@ -245,14 +387,15 @@ class TicketItem < ApplicationRecord
   # took a seat away that this order never occupied. That now lives on the
   # participant (Participant#sync_event_seat!).
   public def release_resources!
-    return if released_at
+    with_lock do
+      next if released_at
 
-    transaction do
       update!(released_at: Time.current)
       coupon&.decrement!(:order_usage_count) if coupon && coupon.order_usage_count.to_i > 0
+      # An unlimited ticket reserves no unit (inventory_reserved: false).
+      ticket.release! if inventory_reserved?
+      Ticketing::Activity.record!(self, "inventory_released", source: "system",
+        coupon_id: coupon_id, ticket_id: ticket_id)
     end
-    ticket.release! if inventory_reserved?
-    Ticketing::Activity.record!(self, "inventory_released", source: "system",
-      coupon_id: coupon_id, ticket_id: ticket_id)
   end
 end

@@ -16,6 +16,7 @@ class OauthApplication < ApplicationRecord
   VALID_SCOPES = %w[
     openid profile email phone wallet
     groups:read events:read badges:read tickets:read
+    events:write social_profile:read social_profile:write
   ].freeze
 
   # Scopes only Sola serves. Sola and Surf share OAuth applications (same
@@ -57,19 +58,23 @@ class OauthApplication < ApplicationRecord
 
   before_validation :generate_client_id, on: :create
 
+  # A new app may request every scope unless its owner narrows the list:
+  # scopes are opt-in per user on the consent screen anyway, and the app list
+  # only bounds what may be asked for (design/SOCIAL_PROFILE.md §8.5). A
+  # non-empty list given at creation is kept as given.
+  after_initialize do
+    self.allowed_scopes = VALID_SCOPES.dup if new_record? && !allowed_scopes_changed? && allowed_scopes.blank?
+  end
+
   scope :active, -> { where(status: "active") }
 
-  # Localhost is the one place an unencrypted redirect is legitimate: it never
-  # leaves the developer's machine. Everything else must be https, or an
-  # intercepted authorization code is readable in transit. (PKCE makes that code
-  # unusable, but the user's identity and the fact of the authorization still
-  # leak.)
+  # http and https are both accepted. A fragment is not: it never reaches the
+  # token endpoint, and it is where a second target hides from an exact match.
   def self.redirect_uri_valid?(uri)
     parsed = URI.parse(uri.to_s)
-    return false unless parsed.is_a?(URI::HTTP) || parsed.is_a?(URI::HTTPS)
-    return false if parsed.fragment.present?
-    return true if parsed.scheme == "https"
-    parsed.scheme == "http" && %w[localhost 127.0.0.1 ::1].include?(parsed.host)
+    return false unless parsed.is_a?(URI::HTTP)
+    return false if parsed.host.blank? || parsed.fragment.present?
+    %w[http https].include?(parsed.scheme)
   rescue URI::InvalidURIError
     false
   end
@@ -108,11 +113,26 @@ class OauthApplication < ApplicationRecord
 
   # Disabling must kill live sessions, not just prevent new ones — with no
   # review process this is the only lever against an app already in the wild.
+  #
+  # It also records that an admin did it (the owner can't change status while
+  # that is set) and drops the users' consent records, so that even after an
+  # admin lifts the block nobody is signed back in without a consent screen.
   def disable!
     transaction do
-      update!(status: "disabled")
+      update!(status: "disabled", disabled_by_admin_at: Time.current)
       revoke_all_tokens!
+      oauth_grants.delete_all
     end
+  end
+
+  # Lifts an admin block. The app stays disabled; its owner decides whether to
+  # reactivate it.
+  def lift_admin_block!
+    update!(disabled_by_admin_at: nil)
+  end
+
+  def disabled_by_admin?
+    disabled_by_admin_at.present?
   end
 
   def revoke_all_tokens!
@@ -129,7 +149,7 @@ class OauthApplication < ApplicationRecord
   def redirect_uris_are_valid
     bad = Array(redirect_uris).reject { |u| self.class.redirect_uri_valid?(u) }
     return if bad.empty?
-    errors.add(:redirect_uris, "must be https (or http on localhost) with no fragment: #{bad.join(', ')}")
+    errors.add(:redirect_uris, "must be http or https, with a host and no fragment: #{bad.join(', ')}")
   end
 
   def scopes_are_known

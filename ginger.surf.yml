@@ -1,0 +1,82 @@
+# 706 backend on the juluo.xyz host. Do not deploy ginger.cn.yml for this:
+# that file is the existing api.juluo.xyz service and sola_soon_db.
+service: soon-706
+image: registry.juluo.xyz/sola/soon-706
+
+runner: nomad
+egress: traefik
+traefik_provider: nomad
+
+servers:
+  web:
+    hosts: [juluo.xyz]
+    primary: true
+
+registry:
+  server: registry.juluo.xyz
+  username: username
+  password: YATCH_TOKEN
+
+proxy:
+  hosts: [surf.juluo.xyz]
+  app_port: 8080
+  ssl: true
+  health_check_path: /up
+  deploy_timeout: 90
+
+ssh:
+  user: root
+
+builder:
+  arch: amd64
+  remote: ssh://ubuntu@homepod
+  cache: max
+
+env:
+  RAILS_ENV: production
+  RAILS_MAX_THREADS: "3"
+  GOOD_JOB_MAX_THREADS: "1"
+  THRUSTER_HTTP_PORT: "8080"
+  THRUSTER_TARGET_PORT: "3000"
+  # Payment stays off. The merchant appid on this host is the juluo 服务号,
+  # not the 706 miniprogram.
+  WECHAT_PAY_ENABLED: "false"
+  API_URL: "https://surf.juluo.xyz"
+  OBJECT_STORE_PROVIDER: "oss"
+
+secrets:
+  load: [.env.surf.production]
+  inject:
+    - DATABASE_URL
+    - SECRET_KEY_BASE
+    - JWT_SECRET
+    - NEXT_TOKEN
+    - RESEND_API_KEY
+    - OSS_ACCESS_KEY_ID
+    - OSS_ACCESS_KEY_SECRET
+    - OSS_ENDPOINT
+    - OSS_REGION
+    - OSS_BUCKET
+    - OSS_PUBLIC_URL
+    - MAIL_FROM
+    - WEB_URL
+    - APP_HOST
+    - ALLOWED_SIWE_DOMAINS
+    - OAUTH_ISSUER
+    - OAUTH_RSA_PRIVATE_KEY
+    - WECHAT_PAY_MCHID
+    - WECHAT_PAY_APP_ID
+    - WECHAT_PAY_CERT_SERIAL
+    - WECHAT_PAY_PRIVATE_KEY
+    - WECHAT_PAY_APIV3_KEY
+    - WECHAT_PAY_PUBLIC_KEY_ID
+    - WECHAT_PAY_PUBLIC_KEY
+    - WECHAT_PAY_MERCHANT_NAME
+    - PHONE_LOGIN_ENABLED
+    - ALIYUN_ACCESS_KEY_ID
+    - ALIYUN_ACCESS_KEY_SECRET
+    - ALIYUN_SMS_TEMPLATE_CODE
+    - WECHAT_MINI_APPID
+    - WECHAT_MINI_SECRET
+
+retain_containers: 5

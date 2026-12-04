@@ -9,8 +9,47 @@ class Api::BaseController < ActionController::API
     NotificationContext.set(actor: current_user, &block)
   end
 
-  rescue_from Pundit::NotAuthorizedError do
-    render json: { error: "Forbidden" }, status: :forbidden
+  around_action :attribute_event_history, unless: -> { request.get? || request.head? }
+
+  def attribute_event_history(&action)
+    # A write made with a third-party app's OAuth token is recorded against
+    # that app, so an event's history says which client changed it.
+    source = @oauth_token ? "oauth:#{@oauth_token.application_id}" : "api"
+    EventActivity.with_actor(source: source, operation_id: request.request_id, actor: current_user, &action)
+  end
+
+  # Third-party OAuth access tokens (design/SOCIAL_PROFILE.md §8.5).
+  #
+  # /api/v1 is otherwise reachable only with a sola session JWT. An action may
+  # opt in to OAuth tokens by naming the scope that covers it:
+  #
+  #   oauth_scope "events:write", only: %i[create update destroy]
+  #
+  # A token on any action that did not opt in is refused exactly like a bad
+  # JWT (401), so a token for one capability can never be spent on another —
+  # profile edits, purchases, group administration. Once accepted, the token
+  # stands for its user and Pundit decides as it would for that user.
+  class_attribute :oauth_scope_rules, instance_writer: false, default: {}.freeze
+
+  def self.oauth_scope(scope, only:)
+    unless OauthApplication::VALID_SCOPES.include?(scope)
+      raise ArgumentError, "unknown OAuth scope #{scope.inspect}"
+    end
+    self.oauth_scope_rules = oauth_scope_rules.merge(Array(only).to_h { |a| [ a.to_s, scope ] }).freeze
+  end
+
+  # A policy may explain a refusal (EventPolicy#denial_message): the frontend
+  # shows `error` as-is, so that's the difference between a dead-end
+  # "Forbidden" and telling someone they need a pass. Bare raises carry no
+  # policy and keep the generic message.
+  rescue_from Pundit::NotAuthorizedError do |e|
+    message = (e.policy.denial_message(e.query, locale: request_locale) if e.policy.respond_to?(:denial_message))
+    render json: { error: message.presence || "Forbidden" }, status: :forbidden
+  end
+
+  # Only what denial messages need: Chinese when the browser prefers it.
+  private def request_locale
+    request.headers["Accept-Language"].to_s.strip.downcase.start_with?("zh") ? :zh : :en
   end
 
   rescue_from ActiveRecord::RecordNotFound do
@@ -68,7 +107,9 @@ class Api::BaseController < ActionController::API
     payload = JwtService.decode(bearer_token)
     @current_user = user_from_payload(payload) or raise ActiveRecord::RecordNotFound
   rescue JwtService::Error, ActiveRecord::RecordNotFound
-    render json: { error: "Unauthorized" }, status: :unauthorized
+    return if authenticate_oauth_token!
+
+    render json: { error: "Unauthorized" }, status: :unauthorized unless performed?
   end
 
   # For public endpoints that personalize when a token IS present (e.g. event
@@ -80,7 +121,38 @@ class Api::BaseController < ActionController::API
     @current_user = user_from_payload(JwtService.decode(token))
   rescue JwtService::Error
     @current_user = nil
+    # An optional-auth read (event list, event page) personalizes for an
+    # OAuth caller too when the action opted in; a refused token falls back
+    # to anonymous instead of 401, as an expired JWT does here.
+    authenticate_oauth_token!(optional: true)
   end
+
+  # True when the bearer is an active OAuth access token whose scopes cover
+  # this action. Renders the refusal itself (when not optional) for a token
+  # that is valid but lacks the scope, so the client learns which one.
+  def authenticate_oauth_token!(optional: false)
+    scope = oauth_scope_rules[action_name]
+    return false if scope.nil?
+
+    token = OauthAccessToken.find_by_token(bearer_token)
+    return false unless token&.active? && token.oauth_application&.status == "active"
+    # Surf's Wi-Fi admission tokens are minted on an email alone, with no
+    # login, and must never stand for a signed-in user here.
+    return false if token.scope?(Api::V1::OauthController::WIFI_ADMISSION_SCOPE)
+
+    unless token.scope?(scope)
+      return false if optional
+      response.headers["WWW-Authenticate"] = %(Bearer error="insufficient_scope", scope="#{scope}")
+      render json: { error: "insufficient_scope", scope: scope }, status: :forbidden
+      return false
+    end
+
+    @oauth_token = token
+    @current_user = token.user
+    true
+  end
+
+  attr_reader :oauth_token
 
   def bearer_token
     request.headers["Authorization"]&.split(" ")&.last
@@ -106,6 +178,23 @@ class Api::BaseController < ActionController::API
     else
       current_user.memberships.pluck(:group_id).to_set
     end
+  end
+
+  # The signed-in viewer's relation to each event in a list (EventBlueprint's
+  # is_attending / is_starred / is_owner). Clients used to work these out by
+  # fetching the viewer's own attended and starred lists on every page.
+  # Viewer flags for EventBlueprint. is_attending is the viewer's own paid (or
+  # free) registration; hosting or a linked role is reported separately as
+  # is_event_team.
+  def personalization_options
+    return {} unless current_user
+    {
+      viewer_id: current_user.id,
+      event_team_ids: Event.team_for(current_user).pluck(:id).to_set,
+      attending_ids: current_user.participants.where(status: "attending", payment_status: [nil, "succeeded"]).pluck(:event_id).to_set,
+      starred_ids: Comment.where(user_id: current_user.id, comment_type: "star", item_type: "Event", removed: false)
+                          .pluck(:item_id).to_set
+    }
   end
 
   def cache_when_anonymous!(max_age:)
@@ -163,13 +252,13 @@ class Api::BaseController < ActionController::API
     limit = params.fetch(:limit, PAGY_DEFAULT_LIMIT).to_i
     limit = PAGY_DEFAULT_LIMIT if limit <= 0
     pagy = Pagy::Offset.new(
-      count: scope.count,
+      count: scope.count(:all),
       page: params.fetch(:page, 1).to_i,
       limit: [ limit, PAGY_MAX_LIMIT ].min
     )
     records = pagy.records(scope)
     render json: {
-      data: JSON.parse(blueprint.render(records, **blueprint_opts)),
+      data: blueprint.render_as_hash(records, **blueprint_opts),
       meta: pagy_metadata(pagy)
     }
   end

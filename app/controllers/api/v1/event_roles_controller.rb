@@ -1,6 +1,9 @@
 class Api::V1::EventRolesController < Api::BaseController
   before_action :set_event
 
+  oauth_scope "events:read",  only: %i[index]
+  oauth_scope "events:write", only: %i[create update destroy]
+
   # GET /api/v1/events/:event_id/event_roles
   def index
     authorize @event, :show?
@@ -55,6 +58,10 @@ class Api::V1::EventRolesController < Api::BaseController
     render_not_found
   end
 
+  # Same rule as editing the event itself (EventPolicy#update?). This used to
+  # accept ANY event role held by the caller, including "judge", which
+  # EventPolicy::EDITOR_ROLES deliberately leaves out — so a hackathon judge
+  # could promote themselves to co_host and then edit the event.
   def authorize_event_manager!
     authorize @event, :update?
   end

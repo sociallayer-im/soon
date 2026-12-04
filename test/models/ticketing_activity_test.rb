@@ -75,16 +75,17 @@ class Ticketing::ActivityTest < ActiveSupport::TestCase
     assert_raises(ActiveRecord::ReadOnlyRecord) { row.update!(reason: "rewritten") }
   end
 
-  # An audit row failing must never take a payment down with it: a lost row is
-  # bad, a lost confirmation is worse.
-  test "a failure to record does not break the transition" do
+  test "a failed audit rolls back confirmation and the payment can be replayed" do
     item = create_order
 
     Ticketing::Activity.stub :create!, ->(*) { raise ActiveRecord::StatementInvalid, "table gone" } do
-      item.confirm_payment!(txhash: "pi_2")
+      assert_raises(ActiveRecord::StatementInvalid) { item.confirm_payment!(txhash: "pi_2") }
     end
 
+    assert_equal "pending", item.reload.status
+    item.confirm_payment!(txhash: "pi_2")
     assert_equal "succeeded", item.reload.status
+    assert_equal "payment_confirmed", item.ticketing_activities.sole.action
   end
 
   test "an order's history outlives a deleted refund" do

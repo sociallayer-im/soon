@@ -8,6 +8,7 @@ class User < ApplicationRecord
   has_many :memberships, dependent: :delete_all
   has_many :follows, dependent: :destroy
   has_many :incoming_follows, class_name: "Follow", as: :target, dependent: :destroy
+  has_many :social_profiles, dependent: :delete_all
   has_many :stripe_settings, dependent: :destroy
   has_many :withdrawals, dependent: :destroy
   has_many :groups, through: :memberships
@@ -43,6 +44,11 @@ class User < ApplicationRecord
   has_many :oauth_access_tokens, dependent: :destroy
   has_many :oauth_refresh_tokens, dependent: :destroy
   has_many :oauth_authorization_codes, dependent: :destroy
+  has_many :blocks, dependent: :delete_all
+  # Direct messages: the person leaves their conversations; what they sent
+  # stays for the other side (messages.sender_id is nulled by the database).
+  has_many :conversation_members, dependent: :delete_all
+  has_many :reports, dependent: :delete_all
 
   normalizes :email, with: ->(e) { e.strip.downcase }
   normalizes :eth,   with: ->(a) { a.strip.downcase }
@@ -59,8 +65,11 @@ class User < ApplicationRecord
   validates :phone, uniqueness: true, allow_nil: true
   validates :eth,   uniqueness: true, allow_nil: true
   validates :sol,   uniqueness: true, allow_nil: true
+  validates :dm_policy, inclusion: { in: %w[everyone community following nobody] }
   validates :wechat_openid,  uniqueness: true, allow_nil: true
   validates :wechat_unionid, uniqueness: true, allow_nil: true
+  validates :wechat_web_openid, uniqueness: true, allow_nil: true
+  validates :wechat_mini_openid, uniqueness: true, allow_nil: true
   validate  :has_login_identity
 
   # `name` is the user's unique identifier/username (the handle concept). It must
@@ -77,9 +86,9 @@ class User < ApplicationRecord
   # (the current one) and "admin" in the legacy `permissions` array — because
   # the array predates the column and still carries the live admins.
   #
-  # `admin` is set in the database by hand and nowhere else. It is absent from
-  # UsersController's permit list on purpose — that list is a closed allowlist,
-  # so there is no request, from any client, that can grant or revoke it.
+  # `admin` is absent from UsersController's profile permit list on purpose.
+  # The only requests that change it are POST and DELETE /platform_admins,
+  # and only a current platform admin can call those.
   def platform_admin?
     admin? || permissions.include?("admin")
   end
@@ -94,7 +103,7 @@ class User < ApplicationRecord
   end
 
   private def has_login_identity
-    return if [ email, phone, eth, sol, wechat_openid, wechat_unionid ].any?(&:present?) || soda_identities.any? || wechat_miniprogram_identities.any?
+    return if [ email, phone, eth, sol, wechat_openid, wechat_unionid, wechat_mini_openid, wechat_web_openid ].any?(&:present?) || soda_identities.any? || wechat_miniprogram_identities.any?
 
     errors.add(:base, "must have an email, eth, sol, or wechat identity")
   end

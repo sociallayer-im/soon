@@ -23,7 +23,7 @@ class EventAttendeeMailJob < ApplicationJob
       email = participant.user&.email
       next if email.blank?
 
-      EventMailer.public_send(action, event_id: event.id, recipient: email).deliver_later
+      EventMailer.public_send(action, event_id: event.id, recipient: email, recipient_user_id: participant.user_id).deliver_later
     end
   end
 end

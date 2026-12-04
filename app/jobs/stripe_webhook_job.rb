@@ -8,12 +8,22 @@ class StripeWebhookJob < ApplicationJob
 
   def perform(event_id)
     record = StripeEvent.find(event_id)
-    return if record.processed_at # replayed job after a partial failure
+    record.with_lock do
+      return if record.processed_at
 
-    handle(record)
-    record.update!(processed_at: Time.current)
-  rescue TicketItem::InvalidTransition => e
-    record.update!(processed_at: Time.current, error: e.message)
+      @matched_order = nil
+      begin
+        handle(record)
+      rescue TicketItem::InvalidTransition => error
+        record.update!(error: error.message)
+      end
+      if @matched_order
+        @matched_order.record_activity!("callback_processed", source: "webhook",
+          provider_event_id: record.id, delivery_count: record.delivery_count, channel_result: record.event_type,
+          outcome: record.error.present? ? "rejected" : @matched_order.reload.status)
+      end
+      record.update!(processed_at: Time.current, matched_order_id: @matched_order&.id)
+    end
   end
 
   private
@@ -33,7 +43,7 @@ class StripeWebhookJob < ApplicationJob
         record.update!(error: "orphan payment: no matching pending order for session #{object['id']}") if record.error.blank?
         return
       end
-      unless item.status == "pending"
+      unless item.accepts_payment_confirmation?
         if object["payment_intent"].present? && object["payment_intent"] != item.txhash
           record.update!(error: "orphan payment: session #{object['id']} paid but order #{item.id} already settled via #{item.txhash}")
         end
@@ -44,6 +54,8 @@ class StripeWebhookJob < ApplicationJob
 
       item.confirm_payment!(txhash: object["payment_intent"], source: "webhook")
 
+    when "payment_intent.payment_failed"
+      find_item(record, object, by_intent: object["id"])&.record_activity!("payment_failed", source: "webhook")
     when "checkout.session.expired"
       item = find_item(record, object, by_session: object["id"])
       item.timeout(source: "webhook") if item&.status == "pending"
@@ -53,6 +65,10 @@ class StripeWebhookJob < ApplicationJob
       return unless item
 
       finalize_refunds(item, object)
+
+    when "refund.updated", "refund.failed"
+      item = find_item(record, {}, by_intent: object["payment_intent"])
+      recoverable_refund(item, object)&.apply_stripe_result!(object, source: "webhook") if item
 
     when "charge.dispute.created"
       item = find_item(record, object, by_intent: object["payment_intent"])
@@ -69,10 +85,15 @@ class StripeWebhookJob < ApplicationJob
         # which means the seat goes back too, not just the inventory. It never
         # did: release_resources! decremented the count while the participant
         # stayed "attending", so the attendee list and the counter disagreed.
-        holder = item.participant
-        item.transition!(:refunded, source: "webhook", reason: "dispute lost")
-        item.release_resources!
-        item.settle_participant!(holder)
+        item.with_lock do
+          next unless item.status == "disputed"
+
+          item.event&.lock!
+          holder = item.participant
+          item.transition!(:refunded, source: "webhook", reason: "dispute lost")
+          item.release_resources!
+          item.settle_participant!(holder)
+        end
       end
       # payment_intent.payment_failed: buyer can retry on the same session —
       # no state change, the event is recorded for the audit trail only.
@@ -97,7 +118,7 @@ class StripeWebhookJob < ApplicationJob
       record.update!(error: "setting mismatch: event for setting #{record.stripe_setting_id} referenced order #{item.id} (setting #{item.stripe_setting_id})")
       return nil
     end
-    item
+    @matched_order = item
   end
 
   def amounts_match?(session, item)
@@ -116,8 +137,16 @@ class StripeWebhookJob < ApplicationJob
   def finalize_refunds(item, charge)
     total = item.amount.to_i
     Array(charge.dig("refunds", "data")).each do |stripe_refund|
+      if (self_service = recoverable_refund(item, stripe_refund))
+        self_service.apply_stripe_result!(stripe_refund, source: "webhook")
+        next
+      end
+      next if stripe_refund.dig("metadata", "ticket_refund_id").present? ||
+        stripe_refund.dig("metadata", "self_service_refund_id").present?
+      next if stripe_refund["status"].present? && stripe_refund["status"] != "succeeded"
+
       refund = item.refunds.find_by(provider_ref: stripe_refund["id"])
-      refund ||= item.refunds.where(status: "pending", provider_ref: nil).first&.tap do |r|
+      refund ||= item.refunds.where(status: "pending", provider_ref: nil, dispatch_recoverable: false, self_service: false).first&.tap do |r|
         r.update!(provider_ref: stripe_refund["id"]) # our API call lost the response
       end
       refund ||= item.refunds.create!(
@@ -132,6 +161,14 @@ class StripeWebhookJob < ApplicationJob
 
       item.apply_refund_success!(refund, source: "webhook")
     end
+  end
+
+  def recoverable_refund(item, result)
+    refunds = item.refunds.where(dispatch_recoverable: true).or(item.refunds.where(self_service: true))
+    id = result.dig("metadata", "ticket_refund_id") || result.dig("metadata", "self_service_refund_id")
+    return refunds.find_by(id: id) if id.present?
+
+    refunds.find_by(provider_ref: result["id"]) if result["id"].present?
   end
 
   # A dashboard refund was made by whoever holds the Stripe account — the

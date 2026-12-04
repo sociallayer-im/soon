@@ -1,4 +1,8 @@
 class ApplicationJob < ActiveJob::Base
+  around_perform do |job, work|
+    EventActivity.with_actor(source: job.class.name, operation_id: job.job_id, &work)
+  end
+
   # A row-level deadlock is by definition transient — the loser just needs to
   # go again.
   retry_on ActiveRecord::Deadlocked, wait: :polynomially_longer, attempts: 3

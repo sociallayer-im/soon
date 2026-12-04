@@ -241,6 +241,21 @@ class Api::V1::EventsControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
   end
 
+  test "group browse excludes unlisted events even for the group owner" do
+    owner = create_user
+    group = create_group(owner: owner)
+    published = create_event(group: group, owner: owner, status: "published", visibility: "normal")
+    unlisted = create_event(group: group, owner: owner, status: "published", visibility: "unlisted")
+    group.update!(group_ticket_event: unlisted)
+
+    get "/api/v1/events", params: { group_id: group.id }, headers: auth_headers(owner)
+    assert_response :success
+    assert_equal [published.id], json_response["data"].map { |event| event["id"] }
+
+    get "/api/v1/events/#{unlisted.id}"
+    assert_response :success
+  end
+
   test "index does not leak draft or private events to ordinary members" do
     owner = create_user
     member = create_user
@@ -706,29 +721,6 @@ class Api::V1::EventsControllerTest < ActionDispatch::IntegrationTest
     assert_not event.pinned
   end
 
-  test "create defaults to Shanghai independently of the group timezone" do
-    owner = create_user
-    group = create_group(owner: owner, timezone: "UTC")
-
-    post "/api/v1/events", params: {
-      event: { title: "Meetup", start_time: 1.day.from_now, end_time: 1.day.from_now + 1.hour, group_id: group.id }
-    }, headers: auth_headers(owner)
-    assert_response :created
-    assert_equal "Asia/Shanghai", Event.find(json_response["id"]).timezone
-  end
-
-  test "create uses Shanghai even when an older client sends another timezone" do
-    owner = create_user
-    group = create_group(owner: owner, timezone: "Asia/Shanghai")
-
-    post "/api/v1/events", params: {
-      event: { title: "Meetup", timezone: "America/New_York",
-               start_time: 1.day.from_now, end_time: 1.day.from_now + 1.hour, group_id: group.id }
-    }, headers: auth_headers(owner)
-    assert_response :created
-    assert_equal "Asia/Shanghai", Event.find(json_response["id"]).timezone
-  end
-
   test "create interprets a naive start_time in the event's timezone" do
     owner = create_user
     group = create_group(owner: owner, timezone: "Asia/Shanghai")
@@ -871,6 +863,33 @@ class Api::V1::EventsControllerTest < ActionDispatch::IntegrationTest
     assert Event.exists?(event.id), "event row must survive a cancel"
     assert_equal "cancelled", event.reload.status
     assert Participant.exists?(participant.id), "participants must not be cascade-deleted"
+    assert Activity.exists?(item: event, initiator: owner, action: "event/cancellation_recorded")
+  end
+
+  test "ordinary edits cannot cancel an event and payments delay final cancellation" do
+    owner = create_user
+    buyer = create_user
+    event = create_event(group: create_group(owner: owner), owner: owner, status: "published")
+    header = auth_headers(owner)
+    path = "/api/v1/events/#{event.id}"
+    patch path, params: { event: { status: "cancelled" } }, headers: header
+    assert_response :unprocessable_entity
+    assert_equal "published", event.reload.status
+
+    ticket = create_ticket(event: event, quantity: 5)
+    method = create_payment_method(item: ticket, chain: "stripe", price: 1000)
+    post "#{path}/tickets/#{ticket.id}/rsvp", params: { payment_method_id: method.id }, headers: auth_headers(buyer)
+    assert_response :success
+    item = TicketItem.find(json_response["ticket_item"]["id"])
+    delete path, headers: header
+    assert_response :accepted
+    assert_equal "cancelling", event.reload.status
+
+    item.confirm_payment!(txhash: "pi_paid", source: "webhook")
+    assert_equal "succeeded", item.reload.status
+    assert Activity.exists?(item: event, action: "event/late_payment_requires_refund")
+    assert_not event.finish_cancellation!
+    assert_equal "cancelling", event.reload.status
   end
 
   test "create rejects an invalid status" do
@@ -970,6 +989,26 @@ class Api::V1::EventsControllerTest < ActionDispatch::IntegrationTest
                start_time: start_at + 3.hours, end_time: start_at + 4.hours }
     }, headers: auth_headers(owner)
     assert_response :created
+  end
+
+  test "create accepts the legacy Hongkong timezone and checks local venue hours" do
+    owner = create_user
+    group = create_group(owner: owner)
+    venue = create_venue(group: group, owner: owner)
+    monday = Date.current.next_occurring(:monday)
+    venue.availabilities.create!(day: monday, intervals: [["09:00", "12:00"]])
+    event = { title: "Morning booking", group_id: group.id, venue_id: venue.id,
+              start_time: "#{monday}T09:30:00", end_time: "#{monday}T10:30:00" }
+
+    post "/api/v1/events", params: { event: event.merge(timezone: "Invalid/Zone") }, headers: auth_headers(owner)
+    assert_response :unprocessable_entity
+    assert_match "invalid timezone", json_response["error"]
+
+    post "/api/v1/events", params: { event: event.merge(timezone: "Hongkong") }, headers: auth_headers(owner)
+    assert_response :created
+    saved = Event.find(json_response["id"])
+    assert_equal "Asia/Hong_Kong", saved.timezone
+    assert_equal Time.utc(monday.year, monday.month, monday.day, 1, 30), saved.start_time
   end
 
   test "create rejects a booking outside the venue's configured weekly hours" do
@@ -1132,6 +1171,32 @@ class Api::V1::EventsControllerTest < ActionDispatch::IntegrationTest
 
     get "/api/v1/events/#{event.id}"
     assert_not json_response.key?("image_note"), "nor a signed-out fetch"
+  end
+
+  test "notes follow the image_note rule and never appear in public listings" do
+    owner = create_user
+    group = create_group(owner: owner)
+    event = create_event(group: group, owner: owner, status: "published", notes: "wifi: hunter2")
+    attendee = create_user
+    create_participant(event: event, user: attendee)
+
+    get "/api/v1/events/#{event.id}", headers: auth_headers(attendee)
+    assert_equal "wifi: hunter2", json_response["notes"]
+
+    get "/api/v1/events/#{event.id}", headers: auth_headers(owner)
+    assert_equal "wifi: hunter2", json_response["notes"]
+
+    get "/api/v1/events/#{event.id}", headers: auth_headers(create_user)
+    assert_not json_response.key?("notes")
+
+    get "/api/v1/events/#{event.id}"
+    assert_not json_response.key?("notes")
+
+    get "/api/v1/events", params: { group_id: group.id }
+    assert_response :success
+    rows = json_response.is_a?(Hash) ? json_response["data"] : json_response
+    assert rows.any?, "the event should be listed"
+    assert rows.none? { |row| row.key?("notes") }, "list responses must not carry notes"
   end
 
   test "image_note is withheld while the application is pending and while payment is pending" do

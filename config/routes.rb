@@ -87,6 +87,7 @@ Rails.application.routes.draw do
         member do
           post :review
           post :disable
+          post :lift_block
         end
       end
 
@@ -126,18 +127,46 @@ Rails.application.routes.draw do
       # Before `resources :users`, or /users/by_email resolves to #show with
       # id "by_email".
       get "users/:id/topics", to: "topics#user_index"
-      get "registrations", to: "registrations#index"
       get "users/role_candidates", to: "users#role_candidates"
       get "users/suggestions", to: "users#suggestions"
       get "users/by_email", to: "users#by_email"
 
       # Resources
+      get "registrations", to: "participants#mine"
+      get "registrations/:id", to: "participants#registration"
+
       resources :users, only: %i[show update] do
         member do
           get :groups
         end
       end
+      resources :platform_admins, only: %i[index create destroy]
       post "users/merge", to: "users#merge"
+
+      resources :follows, only: %i[index create destroy]
+      resources :blocks, only: %i[index create destroy]
+      # Direct messages. Off unless MESSAGES_ENABLED is set — design/DIRECT_MESSAGES.md.
+      resources :conversations, only: %i[index show create destroy] do
+        collection do
+          get :unread_count
+        end
+        member do
+          get  :messages
+          post :messages, action: :create_message
+          post :read
+          post :accept
+          post :mute
+          post :unmute
+        end
+      end
+      get  "users/:user_id/dm_permission", to: "conversations#permission"
+      post "messages/:id/report", to: "conversations#report"
+      get  "messages/:id/context", to: "conversations#context"
+      resources :reports, only: %i[index create] do
+        member do
+          post :resolve
+        end
+      end
 
       get "group_invites/pending", to: "group_invites#pending"
       get "group_invites/:id", to: "group_invites#show"
@@ -151,6 +180,7 @@ Rails.application.routes.draw do
           post :freeze
           post :send_email
         end
+        get "deleted_event_history", to: "event_activities#deleted_events"
         resources :community_projects, only: %i[index show create update] do
           member do
             post :hide
@@ -162,7 +192,14 @@ Rails.application.routes.draw do
             delete "comments/:comment_id", action: :remove_comment
           end
         end
-        resources :memberships, only: %i[index create update destroy]
+        patch "members/:user_id/group_passes", to: "tickets#update_group_passes"
+        post "group_pass_tracks/lookup", to: "group_pass_tracks#lookup"
+        patch "group_pass_tracks", to: "group_pass_tracks#update"
+        patch "group_pass_tracks/tickets/:ticket_id", to: "group_pass_tracks#configure"
+        resources :memberships, only: %i[index create update destroy] do
+          post :lookup_emails, on: :collection
+          post :check, on: :collection
+        end
         resources :group_invites, only: %i[index create destroy] do
           member do
             post :accept
@@ -179,13 +216,12 @@ Rails.application.routes.draw do
       end
 
       get "cities", to: "cities#index"
-      post "tickets/:ticket_item_id/refund_requests", to: "refund_requests#create"
-      post "refund_requests/:id/reject", to: "refund_requests#reject"
       resources :campaigns, only: %i[index show create update destroy]
 
       get "events/:event_id/discussion", to: "event_discussions#index"
       post "events/:event_id/discussion", to: "event_discussions#create"
       resources :events do
+        resources :activities, only: :index, controller: :event_activities
         collection do
           get :pending_approval
           get :tag_suggestions
@@ -200,7 +236,6 @@ Rails.application.routes.draw do
           end
           collection do
             post :check_in
-            get :ticket_pass
           end
         end
         resources :event_roles,  only: %i[index create update destroy]
@@ -213,10 +248,14 @@ Rails.application.routes.draw do
         patch  "form/submission",  to: "forms#update_submission"
         get    "form/submissions", to: "forms#list_submissions"
 
+        get    "ticket_waitlist", to: "tickets#waitlist_roster"
+        delete "ticket_waitlist/:entry_id", to: "tickets#remove_waitlist_entry"
         resources :tickets, only: %i[index create]
         patch  "tickets/:ticket_id", to: "tickets#update"
         delete "tickets/:ticket_id", to: "tickets#destroy"
         post "tickets/:ticket_id/rsvp", to: "tickets#rsvp"
+        post "tickets/:ticket_id/waitlist", to: "tickets#join_waitlist"
+        delete "tickets/:ticket_id/waitlist", to: "tickets#leave_waitlist"
       end
 
       resources :places,   only: %i[index show create] do
@@ -280,6 +319,19 @@ Rails.application.routes.draw do
           post   :unflag
           post   :restore
           get    :export
+        end
+      end
+
+      # Community profiles. Off unless SOCIAL_PROFILE_ENABLED is set, and off
+      # per group unless groups.social_profile_enabled — design/SOCIAL_PROFILE.md.
+      get    "groups/:group_id/social_profiles",      to: "social_profiles#index"
+      get    "groups/:group_id/social_profiles/mine", to: "social_profiles#mine"
+      put    "groups/:group_id/social_profiles/mine", to: "social_profiles#upsert"
+      delete "groups/:group_id/social_profiles/mine", to: "social_profiles#destroy_mine"
+      resources :social_profiles, only: %i[show destroy] do
+        member do
+          post :hide
+          post :unhide
         end
       end
 
@@ -383,6 +435,7 @@ Rails.application.routes.draw do
       post "tickets/cancel_unpaid_item",      to: "tickets#cancel_unpaid_item"
       post "tickets/set_payment_status",      to: "tickets#set_payment_status"
       post "tickets/checkout_session",        to: "tickets#checkout_session"
+      post "tickets/:ticket_item_id/self_service_cancel", to: "tickets#self_service_cancel"
       post "tickets/:ticket_item_id/refund",  to: "tickets#refund"
       # Signed per-setting webhook receiver (provisioned by StripeGateway).
       post "webhooks/stripe/:stripe_setting_id", to: "stripe_webhooks#create"
@@ -392,6 +445,7 @@ Rails.application.routes.draw do
       # stay stable: WeChat retries against it for 24 hours.
       post "webhooks/wechat/:wechat_pay_setting_id", to: "wechat_pay_webhooks#create"
       post "tickets/add_group_ticket_item",   to: "tickets#add_group_ticket_item"
+      post "tickets/invite_group_passes",   to: "tickets#invite_group_passes"
       get  "tickets/list_group_ticket_types", to: "tickets#list_group_ticket_types"
       post "tickets/set_coupon",              to: "tickets#set_coupon"
       get  "tickets/check_coupon",            to: "tickets#check_coupon"
@@ -399,11 +453,11 @@ Rails.application.routes.draw do
       get  "tickets/coupon_price",            to: "tickets#coupon_price"
       get  "tickets/order_summary",           to: "tickets#order_summary"
       get  "tickets/list",                    to: "tickets#list"
+      get  "tickets/my_restricted_orders",    to: "tickets#my_restricted_orders"
       get  "tickets/coupons",                 to: "tickets#coupons"
       get  "tickets/coupon",                  to: "tickets#coupon"
       get  "tickets/coupon_usage",            to: "tickets#coupon_usage"
 
-      resources :follows, only: %i[index create destroy]
 
       resources :activities, only: %i[index] do
         collection do

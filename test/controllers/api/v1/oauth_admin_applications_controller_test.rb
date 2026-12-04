@@ -63,4 +63,44 @@ class Api::V1::OauthAdminApplicationsControllerTest < ActionDispatch::Integratio
     assert_response :forbidden
     assert_equal "active", @client.reload.status
   end
+  test "the owner cannot re-enable an application an admin disabled" do
+    owner = @client.owner
+    user = create_user
+    OauthGrant.upsert_for(user: user, application: @client, scopes: %w[openid])
+
+    post "/api/v1/oauth/admin/applications/#{@client.id}/disable", headers: auth_headers(@admin)
+    assert_response :success
+    assert @client.reload.disabled_by_admin_at.present?
+    # Consent is dropped too, so lifting the block later can't silently
+    # re-authorize users who never saw the app again.
+    assert_equal 0, @client.oauth_grants.count
+
+    patch "/api/v1/oauth/applications/#{@client.id}",
+      params: { application: { status: "active" } }, headers: auth_headers(owner)
+    assert_response :forbidden
+    assert_equal "disabled", @client.reload.status
+
+    # Other edits are still allowed while blocked.
+    patch "/api/v1/oauth/applications/#{@client.id}",
+      params: { application: { description: "fixed" } }, headers: auth_headers(owner)
+    assert_response :success
+  end
+
+  test "after an admin lifts the block the owner may reactivate" do
+    owner = @client.owner
+    @client.disable!
+
+    post "/api/v1/oauth/admin/applications/#{@client.id}/lift_block", headers: auth_headers(create_user)
+    assert_response :forbidden
+
+    post "/api/v1/oauth/admin/applications/#{@client.id}/lift_block", headers: auth_headers(@admin)
+    assert_response :success
+    assert_nil @client.reload.disabled_by_admin_at
+    assert_equal "disabled", @client.status
+
+    patch "/api/v1/oauth/applications/#{@client.id}",
+      params: { application: { status: "active" } }, headers: auth_headers(owner)
+    assert_response :success
+    assert_equal "active", @client.reload.status
+  end
 end

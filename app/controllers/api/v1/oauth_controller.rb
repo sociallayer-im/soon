@@ -16,10 +16,16 @@ class Api::V1::OauthController < Api::BaseController
 
   rate_limit to: 10, within: 1.minute, only: :wifi_admission
 
-  WIFI_ADMISSION_SCOPE = "wifi:admission".freeze
   WICONNECT_WIFI_CALLBACK = "https://wiconnect.diaodiao.ink/auth/surf/callback".freeze
   WICONNECT_APPLICATION_ID = "3mz5yyvlmotv4".freeze
   WICONNECT_GROUP_IDS = %w[3mywjlvveoge2 3mz5yx5l5chbe].freeze
+
+  # Surf (which shares this database's OAuth tables) issues codes and tokens
+  # with this scope for WiConnect's Wi-Fi admission on a member's email alone,
+  # without a login. Surf limits such tokens to its own group queries; Sola must
+  # recognise them the same way and never treat them as a signed-in identity.
+  # Sola itself never grants the scope (it is not in OauthApplication::VALID_SCOPES).
+  WIFI_ADMISSION_SCOPE = "wifi:admission".freeze
 
   OauthError = Class.new(StandardError) do
     attr_reader :code, :status
@@ -72,7 +78,11 @@ class Api::V1::OauthController < Api::BaseController
       # Optional per-client accent (#rrggbb) for the hosted sign-in page; nil
       # means the page uses the Surf default.
       accent_color: app.accent_color.presence,
-      can_skip_consent: true
+      # Surf's hosted sign-in authorizes every enabled client without a consent
+      # prompt. A main deployment shows the web app's consent screen unless a
+      # trusted app, an existing grant or OAUTH_CONSENT_DISABLED covers it.
+      consent_disabled: OauthConfig.provider == "surf" || consent_skippable?(app, scopes, grant),
+      can_skip_consent: OauthConfig.provider == "surf" || consent_skippable?(app, scopes, grant)
     }
   end
 
@@ -96,6 +106,18 @@ class Api::V1::OauthController < Api::BaseController
 
     validated_authorize_request!(app)
     scopes = requested_scopes
+    if params[:decision] == "trusted" && OauthConfig.provider != "surf" &&
+       !consent_skippable?(app, scopes, OauthGrant.find_by(user: user, oauth_application: app))
+      raise OauthError.new("consent_required", "This application requires consent", :forbidden)
+    end
+
+    # The phone scope is a claim about a number the account actually has. Issuing
+    # the code anyway sends the client a userinfo with no phone_number, and the
+    # client can only fail after the redirect. The consent screen sends the user
+    # to bind a number first; this is what stops a request that skipped that page.
+    if scopes.include?("phone") && user.phone.blank?
+      raise OauthError.new("phone_required", "Verify a phone number before granting the phone scope")
+    end
 
     code = nil
     ActiveRecord::Base.transaction do
@@ -245,6 +267,25 @@ class Api::V1::OauthController < Api::BaseController
       groups: memberships.map { |m| { id: m.group_id, expires_at: m.expires_at&.to_i } } } }
   end
 
+  def oauth_consent_disabled?
+    ENV["OAUTH_CONSENT_DISABLED"] == "true"
+  end
+
+  # Scopes that let an app act for the user. OAUTH_CONSENT_DISABLED does not
+  # cover them: every app may request them (design/SOCIAL_PROFILE.md §8.5),
+  # so the user's own yes is what stands between an unreviewed app and
+  # writes on their behalf. A trusted first-party app, or a user who already
+  # granted them to this app, still skips the screen.
+  CONSENT_REQUIRED_SCOPES = %w[events:write social_profile:write].freeze
+
+  def consent_skippable?(app, scopes, grant)
+    return true if app.trusted?
+    return true if grant.present? && grant.covers?(scopes)
+    return false unless oauth_consent_disabled?
+
+    ((scopes & CONSENT_REQUIRED_SCOPES) - (grant&.scopes || [])).empty?
+  end
+
   # --- grants -------------------------------------------------------------
 
   def authorization_code_grant
@@ -287,6 +328,9 @@ class Api::V1::OauthController < Api::BaseController
     rt = OauthRefreshToken.find_by_token(params[:refresh_token])
     raise OauthError.new("invalid_grant", "Unknown refresh_token") if rt.nil?
     raise OauthError.new("invalid_grant", "refresh_token was issued to another client") unless rt.application_id == app.id
+    if rt.oauth_access_token&.scope?(WIFI_ADMISSION_SCOPE)
+      raise OauthError.new("invalid_grant", "Wi-Fi admission tokens cannot be refreshed")
+    end
 
     if rt.revoked_at.present?
       # Reuse detection: the legitimate client and someone else both hold this

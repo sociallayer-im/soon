@@ -12,6 +12,23 @@ class Api::V1::BadgesControllerTest < ActionDispatch::IntegrationTest
     assert_equal badge.id, json_response["id"]
   end
 
+  test "index owner_handle accepts the owner's id as well as their username" do
+    owner = create_user
+    other = create_user
+    badge_class = create_badge_class(creator: owner)
+    mine = create_badge(badge_class: badge_class, creator: owner, owner: owner)
+    create_badge(badge_class: badge_class, creator: owner, owner: other)
+
+    get "/api/v1/badges", params: { owner_handle: owner.id, badge_class_id: badge_class.id }
+    assert_response :success
+    rows = json_response["data"]
+    assert_equal [mine.id], rows.map { |row| row["id"] }
+
+    get "/api/v1/badges", params: { owner_handle: "no-such-user", badge_class_id: badge_class.id }
+    rows = json_response["data"]
+    assert_empty rows, "an unknown handle must not fall back to every owner"
+  end
+
   test "index only returns minted badges, filterable by user_id/owned/created/owner_handle/badge_class_id" do
     creator = create_user
     owner = create_user

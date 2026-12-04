@@ -1,4 +1,5 @@
 class Api::V1::UsersController < Api::BaseController
+  include DataWhitelist
   # Profile pages are public — auth is optional and only unlocks private fields.
   skip_before_action :authenticate!, only: %i[show groups suggestions]
   before_action :authenticate_optional!, only: %i[show suggestions]
@@ -71,7 +72,8 @@ class Api::V1::UsersController < Api::BaseController
     return render_error("email is required") if email.blank?
 
     user = User.find_by(email: email)
-    return render_error("User not found", status: :not_found) unless user
+    response.headers["Cache-Control"] = "private, no-store"
+    return render json: "null" unless user
 
     render json: UserBlueprint.render(user, view: :profile)
   end
@@ -146,8 +148,20 @@ class Api::V1::UsersController < Api::BaseController
 
   private
 
+  USER_DATA_KEYS = [
+    :city, :cover_image_url, :introduction, :share_activity, :visibility, :locale, :onboarded,
+    { interests: [], frequent_space_ids: [], notification_preferences: {},
+      public_links: [ :kind, :label, :url ], contact: [ :wechat ] }
+  ].freeze
+
   # email is intentionally excluded — it's the login identity, not updatable here.
+  # data is a closed key list, merged onto the stored hash so one field does
+  # not wipe the rest.
   def user_params
-    params.require(:user).permit(:name, :nickname, :bio, :image_url, data: [:city, :cover_image_url], social_links: [:website, :twitter, :github, :telegram, :discord, :ens, :lens, :nostr])
+    permitted = params.require(:user).permit(:name, :nickname, :bio, :image_url, :dm_policy, :dm_email,
+      data: USER_DATA_KEYS, social_links: [:website, :twitter, :github, :telegram, :discord, :ens, :lens, :nostr])
+    raw = params[:user][:data] if params[:user].respond_to?(:[])
+    permitted[:data] = merge_whitelisted_data(current_user, raw, USER_DATA_KEYS) if raw.present?
+    permitted
   end
 end

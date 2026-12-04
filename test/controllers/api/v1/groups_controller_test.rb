@@ -229,6 +229,30 @@ class Api::V1::GroupsControllerTest < ActionDispatch::IntegrationTest
     assert_equal ["popup", "top"].sort, group.group_tags.sort
   end
 
+  test "group owner can set and clear the home banner independently" do
+    owner = create_user
+    group = create_group(owner: owner, banner_image_url: "https://example.com/sidebar.png")
+    banner = "https://example.com/home-banner.png"
+    link = "https://example.com/about"
+    path = "/api/v1/groups/#{group.id}"
+
+    patch path, params: { group: { home_banner: banner, home_banner_link: link } }, headers: auth_headers(owner), as: :json
+    assert_response :success
+    get path
+    assert_response :success
+    assert_equal banner, json_response["home_banner"]
+    assert_equal link, json_response["home_banner_link"]
+
+    patch path, params: { group: { home_banner_link: "javascript:alert(1)" } }, headers: auth_headers(owner), as: :json
+    assert_response :unprocessable_entity
+
+    patch path, params: { group: { home_banner: nil, home_banner_link: "" } }, headers: auth_headers(owner), as: :json
+    assert_response :success
+    assert_nil group.reload.home_banner
+    assert_nil group.home_banner_link
+    assert_equal "https://example.com/sidebar.png", group.banner_image_url
+  end
+
   test "platform admin can curate featured/top tags and delete any group" do
     admin = create_user(permissions: ["admin"])
     owner = create_user

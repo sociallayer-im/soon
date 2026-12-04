@@ -32,6 +32,7 @@ class Event < ApplicationRecord
   has_many :event_roles, dependent: :destroy
   has_many :tickets, dependent: :destroy
   has_many :ticket_items, dependent: :destroy
+  has_many :ticket_waitlist_entries
   has_many :coupons, dependent: :destroy
 
   accepts_nested_attributes_for :coupons, allow_destroy: true
@@ -41,7 +42,7 @@ class Event < ApplicationRecord
     moderated_at.nil? && status == "published" && end_time.present? && end_time > Time.current
   end
 
-  STATUSES = %w(draft pending published archived closed cancelled).freeze
+  STATUSES = %w(draft pending published archived closed cancelling cancelled).freeze
   # normal            — default; publicly listed, joining follows the group's
   #                      can_join_event setting like any other event.
   # open_registration — publicly listed like normal, but bypasses the group's
@@ -58,35 +59,60 @@ class Event < ApplicationRecord
   validates :start_time, presence: true
   validates :end_time, presence: true
   validates :status, inclusion: { in: STATUSES }, allow_nil: true
+  validates :max_participant, numericality: { only_integer: true, greater_than_or_equal_to: 0 },
+            allow_nil: true, if: :will_save_change_to_max_participant?
 
   # Single policy point for a future per-event waitlist setting.
   def waitlist_enabled?
     tickets.loaded? ? tickets.empty? : !tickets.exists?
   end
 
+  # Closed to new registrations: not (yet) published, taken down, closed or
+  # cancelled, or already over.
   def registration_closed?
-    %w[closed cancelled archived].include?(status) || end_time <= Time.current
+    moderated_at.present? || !(status.nil? || status == "published") ||
+      (end_time.present? && end_time <= Time.current)
   end
 
-  def participant_capacity_error
-    count = participant_count.to_i
+  def ticket_registration_open?
+    status.in?(["published", nil]) && !registration_closed?
+  end
+
+  def participant_capacity_error(excluding_participant: nil)
+    venue_capacity = venue&.capacity.to_i
+    return unless max_participant || venue_capacity.positive?
+
+    count = participant_count.to_i + ticket_review_seats(excluding_participant: excluding_participant)
     return "event is full" if max_participant && count >= max_participant
-    return "exceed venue capacity" if venue&.capacity.to_i > 0 && count >= venue.capacity
+    return "exceed venue capacity" if venue_capacity.positive? && count >= venue_capacity
 
     nil
   end
 
+  def ticket_review_seats(excluding_participant: nil)
+    scope = ticket_items.awaiting_registration_approval
+    scope = scope.where.not(participants: { id: excluding_participant.id }) if excluding_participant
+    scope.distinct.count(:participant_id)
+  end
+
   # Call while holding the event row lock. The same lock serializes seat
   # assignment, withdrawal and ticket creation for ordinary RSVPs.
-  def promote_waitlist!
+  def promote_waitlist!(initiator:)
     return unless waitlist_enabled? && !registration_closed?
 
+    queue = participants.where(status: "waitlisted").order(:waitlisted_at, :id)
+    pass_required = EventPolicy.new(nil, self).group_pass_required?
     until participant_capacity_error
-      participant = participants.where(status: "waitlisted").order(:waitlisted_at, :id).first
+      participant = if pass_required
+        queue.includes(:user).find { |entry| EventPolicy.new(entry.user, self).group_pass_allows_join? }
+      else
+        queue.first
+      end
       break unless participant
 
       participant.event = self
-      participant.transition!(:attending)
+      EventActivity.with_actor(source: "waitlist") { participant.transition!(:attending) }
+      participant.notify_registration!(initiator: initiator)
       EventMailer.participant_approved(participant_id: participant.id).deliver_later
     end
   end
@@ -95,6 +121,27 @@ class Event < ApplicationRecord
   # groups.group_ticket_event_id — the single source of truth. `kind` means the
   # event's CATEGORY (talk, workshop, …) and never carried this.
   def group_ticket_event? = persisted? && group&.group_ticket_event_id == id
+
+  # Minimum WeChat fiat price on a ticket that is still on sale. Null means
+  # there is no such price, which is not the same thing as free.
+  def listed_ticket_price
+    prices = tickets.flat_map { |ticket|
+      next [] unless ticket.status == "normal"
+
+      ticket.payment_methods.select { |pm| pm.chain == "wechat" && pm.kind == "fiat" }.map(&:price)
+    }.compact
+    prices.min
+  end
+
+  # True when any payment method is left out of listed_ticket_price: another
+  # rail, or a WeChat price hanging on a ticket that is not on sale.
+  def listed_non_wechat_price?
+    tickets.any? do |ticket|
+      ticket.payment_methods.any? do |pm|
+        !(ticket.status == "normal" && pm.chain == "wechat" && pm.kind == "fiat")
+      end
+    end
+  end
   validates :visibility, inclusion: { in: VISIBILITIES }, allow_nil: true
   validate :end_time_after_start_time
 
@@ -118,6 +165,12 @@ class Event < ApplicationRecord
   # see EventsController#pending_approval — must stay unlisted until then, same
   # as a draft), plus anything they own or manage (group admin/owner). Callers
   # still scope by group membership on top of this.
+
+  # List queries (index, discover, search) render EventBlueprint's default view,
+  # which never reads these. content can be several MB of base64 images, and
+  # Postgres would otherwise ship it to Rails for every row on the page.
+  LIST_EXCLUDED_COLUMNS = %w[content notes image_note op_assigned_users op_labels op_priority op_status].freeze
+  scope :list_columns, -> { select(*(column_names - LIST_EXCLUDED_COLUMNS).map { |c| arel_table[c] }) }
   scope :visible_to, ->(user) {
     managed = Membership.active.where(user_id: user&.id, role: %w[manager owner]).select(:group_id)
     # NULL-safe on purpose: `status` has a default but no NOT NULL constraint,
@@ -131,6 +184,30 @@ class Event < ApplicationRecord
     )
   }
 
+  # Filter before pagination, using the same per-pass date rules as the detail
+  # policy. Only occurrences in tracks actually granted to the viewer are loaded.
+  scope :with_track_access, ->(user) {
+    relation = all
+    private_tracks = Track.private_tracks.select(:id)
+    public_events = relation.where("events.track_id IS NULL OR events.track_id NOT IN (?)", private_tracks)
+    if user.nil?
+      public_events
+    elsif user.platform_admin?
+      relation
+    else
+      managed_groups = user.memberships.where(role: %w[manager owner]).pluck(:group_id)
+      passes = TicketItem.active_group_passes(user.id, Group.select(:id))
+                         .with_private_track_grants.group_by(&:group_id)
+      track_ids = passes.values.flatten.flat_map(&:private_track_ids).uniq
+      eligible = relation.where(track_id: private_tracks.where(id: track_ids))
+                         .where.not(group_id: managed_groups)
+                         .except(:includes, :preload, :order).preload(:track, :group).filter_map do |event|
+        event.id if EventPolicy.new(user, event).private_track_access?(passes: passes.fetch(event.group_id, []), manager: false)
+      end
+      public_events.or(relation.where(group_id: managed_groups)).or(relation.where(id: eligible))
+    end
+  }
+
   # The event's display zone: its own `timezone`, else the group's, else UTC.
   # Always a valid IANA/Rails zone — free-text junk falls back to UTC so callers
   # can safely `in_time_zone(event_timezone)` without rescuing.
@@ -142,6 +219,41 @@ class Event < ApplicationRecord
   # Wall-clock start/end in the event's own zone (for emails, .ics, display).
   def local_start = start_time&.in_time_zone(event_timezone)
   def local_end   = end_time&.in_time_zone(event_timezone)
+
+  def cancellation_started?
+    %w[cancelling cancelled].include?(status)
+  end
+
+  def cancel_by!(actor)
+    with_lock do
+      next false if cancelled?
+
+      unless status == "cancelling"
+        update!(status: "cancelling")
+        Activity.create!(item: self, initiator: actor, action: "event/cancellation_requested")
+        ActiveRecord.after_all_transactions_commit do
+          TicketingSweeperJob.perform_later(event_id: id) if reload.status == "cancelling"
+        end
+      end
+      finish_cancellation!(actor)
+    end
+  end
+
+  def finish_cancellation!(actor = nil)
+    with_lock do
+      next false unless status == "cancelling"
+      next false if ticket_items.where(status: %w[pending succeeded partially_refunded disputed]).where("amount > 0").exists?
+
+      actor ||= Activity.where(item: self, action: "event/cancellation_requested").order(created_at: :desc).first!.initiator
+      update!(status: "cancelled")
+      Activity.create!(item: self, initiator: actor, action: "event/cancellation_recorded")
+      ActiveRecord.after_all_transactions_commit do
+        InboxNotice.event_cancelled(self, initiator: actor)
+        EventAttendeeMailJob.perform_later(event_id: id, mailer_action: "cancelled")
+      end
+      true
+    end
+  end
 
   def cancelled? = status == "cancelled"
 

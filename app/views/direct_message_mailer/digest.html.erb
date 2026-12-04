@@ -1,0 +1,12 @@
+<p style="margin: 0 0 8px;">
+  你有 <strong><%= @count %></strong> 条未读私信<% if @senders.any? %>，来自 <%= @senders.join("、") %><% end %>。
+</p>
+<p style="margin: 0 0 16px;">
+  You have <strong><%= @count %></strong> unread direct message<%= 's' if @count != 1 %><% if @senders.any? %> from <%= @senders.join(", ") %><% end %>.
+</p>
+<p style="margin: 0 0 24px;">
+  <a href="<%= @messages_url %>">查看私信 · Open messages</a>
+</p>
+<p style="margin: 0; font-size: 12px; color: #888;">
+  <a href="<%= @settings_url %>" style="color: #888;">关闭私信邮件提醒 · Turn these emails off</a>
+</p>

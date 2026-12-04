@@ -5,11 +5,19 @@ class Api::V1::EventsController < Api::BaseController
   # whole event create back with a precise message.
   class InvalidChild < StandardError; end
 
+  include EventPublication
+
   # Event browsing/pages are public — EventPolicy/visible_to still hide
   # drafts/private events from anonymous viewers.
   skip_before_action :authenticate!, only: %i[index show tag_suggestions]
   before_action :authenticate_optional!, only: %i[index show tag_suggestions]
   before_action :set_event, only: %i[show update destroy approve]
+  before_action :refuse_oauth_payment_effects!, only: %i[create destroy]
+
+  # Third-party apps acting for the user (design/SOCIAL_PROFILE.md §8.5).
+  # Tickets and payments are not part of events:write.
+  oauth_scope "events:read",  only: %i[index show]
+  oauth_scope "events:write", only: %i[create update destroy approve]
 
   # GET /api/v1/events — the browse/schedule listing.
   # Filters: group_id (TSID or slug), collection (upcoming|past|ongoing),
@@ -20,8 +28,8 @@ class Api::V1::EventsController < Api::BaseController
   # is_attending/is_starred/is_owner flags.
   def index
     cache_when_anonymous!(max_age: 30)
-    scope = Event.includes(:group, :place, :venue, :owner, :track, :event_roles).visible_to(current_user)
-    scope = apply_filters(scope)
+    scope = Event.list_columns.includes(:group, :place, :venue, :owner, :track, :event_roles, tickets: :payment_methods).visible_to(current_user)
+    scope = apply_filters(scope).with_track_access(current_user)
     render_collection scope, blueprint: EventBlueprint, **personalization_options
   end
 
@@ -59,8 +67,17 @@ class Api::V1::EventsController < Api::BaseController
     authorize @event
     options = show_options
     view = ActiveModel::Type::Boolean.new.cast(params[:summary]) ? :default : :extended
-    options[:ticket_occupied_counts] = TicketItem.where(ticket_id: @event.tickets.select(:id), inventory_reserved: true, released_at: nil).group(:ticket_id).count if view == :extended
-    options[:ticket_occupied_counts] = Hash.new(0).merge(options[:ticket_occupied_counts]) if view == :extended
+    if view == :extended
+      # :extended renders each participant's user, the roles and the tickets;
+      # without this an event with 60 attendees took 68 queries.
+      ActiveRecord::Associations::Preloader.new(
+        records: [ @event ],
+        associations: [ :group, :place, :venue, :owner, :track, :event_roles,
+                        { participants: :user }, { tickets: :payment_methods } ]
+      ).call
+      occupied = TicketItem.where(ticket_id: @event.tickets.select(:id), inventory_reserved: true, released_at: nil).group(:ticket_id).count
+      options[:ticket_occupied_counts] = Hash.new(0).merge(occupied)
+    end
     render json: EventBlueprint.render(@event, view: view, **options)
   end
 
@@ -72,19 +89,16 @@ class Api::V1::EventsController < Api::BaseController
   def create
     return unless safe_text_submission?(event_params, scene: 4)
     attrs = event_params.to_h
-    # Surf events are authored in Shanghai time, independently of device/group defaults.
-    attrs[:timezone] = "Asia/Shanghai"
     group = Group.find_by(id: attrs[:group_id])
     gate_pinned!(attrs, group)
-    gate_approval!(attrs, group)
     normalize_times!(attrs, group: group)
     event = Event.new(attrs.merge(owner: current_user))
     authorize event
-    if (err = reference_error(event))
-      return render_error(err)
-    end
+    apply_publication_review(event, attrs[:status])
 
     ActiveRecord::Base.transaction do
+      error = reference_error(event)
+      raise InvalidBooking, error if error
       event.save!
       apply_group_ticket_designation!(event)
       create_nested_roles!(event, params[:event_roles])
@@ -94,7 +108,7 @@ class Api::V1::EventsController < Api::BaseController
     end
     notify_group_admins_of_submission(event)
     render json: EventBlueprint.render(event), status: :created
-  rescue InvalidChild => e
+  rescue InvalidChild, InvalidBooking => e
     render_error(e.message)
   rescue ActiveRecord::RecordInvalid => e
     render_error(e.record.errors.full_messages.join(", "))
@@ -106,17 +120,18 @@ class Api::V1::EventsController < Api::BaseController
     # group_id is intentionally not updatable — moving an event into another
     # group would escape the authorization that was checked against its current
     # group. venue/track references are re-validated against the current group.
-    attrs = event_params.to_h.except("group_id")
-    gate_pinned!(attrs, @event.group)
-    gate_pending_status!(attrs, @event)
-    # Publishing a draft/archived event is a submission, regardless of endpoint.
-    gate_approval!(attrs, @event.group) if attrs["status"] == "published" && @event.status != "published"
-    normalize_times!(attrs, group: @event.group, current_tz: @event.timezone)
-    @event.assign_attributes(attrs)
-    if (err = reference_error(@event))
-      return render_error(err)
-    end
-    ActiveRecord::Base.transaction do
+    @event.with_lock do
+      attrs = event_params.to_h.except("group_id")
+      return render_error("use the cancellation endpoint") if %w[cancelling cancelled].include?(attrs["status"]) || (@event.cancellation_started? && attrs.key?("status"))
+      gate_pinned!(attrs, @event.group)
+      normalize_times!(attrs, group: @event.group, current_tz: @event.timezone)
+      @event.assign_attributes(attrs)
+      # Publishing a draft/archived event is a submission, and a pending one
+      # stays pending until a manager decides — regardless of endpoint.
+      apply_publication_review(@event)
+      if (err = reference_error(@event))
+        return render_error(err)
+      end
       prior_roles = SiteNotifications.role_links(@event) if params.key?(:event_roles)
       @event.save!
       if params.key?(:event_roles)
@@ -126,12 +141,12 @@ class Api::V1::EventsController < Api::BaseController
       end
       apply_group_ticket_designation!(@event)
       if @event.saved_change_to_max_participant? || @event.saved_change_to_venue_id? || @event.saved_change_to_status?
-        @event.with_lock { @event.promote_waitlist! }
+        @event.promote_waitlist!(initiator: current_user)
       end
       ReviewNotifications.submitted(@event, applicant: current_user)
+      notify_attendees_of_update if calendar_relevant_change?
+      render json: EventBlueprint.render(@event)
     end
-    notify_attendees_of_update if calendar_relevant_change?
-    render json: EventBlueprint.render(@event)
   rescue InvalidChild => e
     render_error(e.message)
   rescue ActiveRecord::RecordInvalid => e
@@ -142,8 +157,9 @@ class Api::V1::EventsController < Api::BaseController
   # participant/ticket/coupon) — it flips status to cancelled and keeps the record.
   def destroy
     authorize @event
-    @event.update(status: "cancelled")
-    notify_attendees_of_cancellation
+    @event.cancel_by!(current_user)
+    return render json: { status: @event.status }, status: :accepted if @event.status == "cancelling"
+
     head :no_content
   end
 
@@ -151,9 +167,16 @@ class Api::V1::EventsController < Api::BaseController
   # caller manages (the dashboard inbox).
   def pending_approval
     managed = current_user.memberships.active.where(role: %w[manager owner]).select(:group_id)
-    scope = Event.includes(:group, :place, :venue, :owner, :track, :event_roles)
+    scope = Event.list_columns.includes(:group, :place, :venue, :owner, :track, :event_roles, tickets: :payment_methods)
                  .where(status: "pending", group_id: managed).order(:start_time)
-    render_collection scope, blueprint: EventBlueprint
+    # ?group_id= (TSID or handle) narrows the inbox to one community — the
+    # community page's "Pending Requests" button. Still intersected with the
+    # caller's managed groups, so naming someone else's group yields nothing.
+    if params[:group_id].present?
+      group = Group.find_by(id: params[:group_id]) || Group.find_by(name: params[:group_id])
+      scope = scope.where(group_id: group&.id)
+    end
+    render_collection scope, blueprint: EventBlueprint, **personalization_options
   end
 
   # POST /api/v1/events/:id/approve — group manager publishes a pending event.
@@ -168,6 +191,15 @@ class Api::V1::EventsController < Api::BaseController
 
   private
 
+  # Creating ticket tiers, or cancelling an event that sells tickets (which
+  # refunds its orders), is money: it stays on sola.day itself.
+  def refuse_oauth_payment_effects!
+    return unless oauth_token
+    return unless action_name == "create" ? params[:tickets].present? : @event&.tickets&.exists?
+
+    render_error("tickets and payments can only be managed on sola.day", status: :forbidden)
+  end
+
   def set_event
     @event = Event.find_by_id_or_legacy!(params[:id])
   rescue ActiveRecord::RecordNotFound
@@ -180,6 +212,8 @@ class Api::V1::EventsController < Api::BaseController
     scope = scope.merge(Event.publicly_discoverable) if ActiveModel::Type::Boolean.new.cast(params[:browse_all])
     if params[:group_id].present?
       scope = scope.where(group_id: Group.resolve!(params[:group_id]).event_group_ids)
+      # Group browsing and schedules omit unlisted events even for managers.
+      scope = scope.where("events.visibility IS DISTINCT FROM ?", "unlisted")
     elsif current_user && !ActiveModel::Type::Boolean.new.cast(params[:browse_all]) && params[:owner_id].blank? && params[:attendee_id].blank? && params[:city].blank? && params[:campaign_id].blank? && params[:user_id].blank?
       # No group/user filter: an authenticated caller browses their own groups
       # (the pre-existing "my events" behavior); anonymous callers see all
@@ -215,7 +249,8 @@ class Api::V1::EventsController < Api::BaseController
     end
     if params[:attendee_id].present?
       attendee = User.resolve!(params[:attendee_id])
-      scope = scope.merge(Event.agenda_for(attendee))
+      participant_status = params[:participant_status].presence || "attending"
+      scope = scope.where(id: Participant.where(user_id: attendee.id, status: participant_status).select(:event_id))
     end
     if params[:co_host_id].present?
       co_host = User.resolve!(params[:co_host_id])
@@ -227,7 +262,11 @@ class Api::V1::EventsController < Api::BaseController
                                       .visible.select(:item_id))
     end
 
-    scope = scope.where(group_id: Group.where(city: params[:city].to_s.strip).select(:id)) if params[:city].present?
+    # An event's own city, or (for events without one) its group's.
+    if params[:city].present?
+      city = params[:city].to_s.strip
+      scope = scope.where("events.city = :city OR events.group_id IN (:groups)", city: city, groups: Group.where(city: city).select(:id))
+    end
     scope = scope.where(id: CampaignEvent.where(campaign_id: params[:campaign_id]).select(:event_id)) if params[:campaign_id].present?
     scope = scope.where(venue_id: params[:venue_id]) if params[:venue_id].present?
     scope = scope.where(track_id: params[:track_id]) if params[:track_id].present?
@@ -278,7 +317,24 @@ class Api::V1::EventsController < Api::BaseController
     end
     options[:viewer_id] = current_user&.id
     options[:include_participants] = false if params[:include_participants].to_s == "false"
+    # A registration that lapsed unpaid (timeout) stays visible to its owner so
+    # the page can say so instead of offering a fresh sign-up.
     options[:current_participant] = @event.participants.where("status != ? OR cancellation_reason = ?", "cancelled", "timeout").find_by(user_id: current_user.id) if current_user
+    policy = EventPolicy.new(current_user, @event)
+    options[:activity_history_categories] = policy.activity_history_categories
+    options[:group_pass_required] = policy.group_pass_required?
+    options[:group_pass_allows_join] = policy.group_pass_allows_join?
+    if current_user && (@event.group.group_ticket_event_id.present? || @event.group.can_join_event == "ticket")
+      options[:current_group_passes] = policy.group_passes.map(&:ticket).uniq(&:id)
+    end
+    waitlist = Ticketing::Waitlist.new(@event)
+    eligible_ticket_ids = @event.tickets.filter_map { |ticket| ticket.id if waitlist.supported?(ticket) }
+    if eligible_ticket_ids.any?
+      options[:ticket_waitlist] = {
+        ticket_ids: eligible_ticket_ids,
+        current_entry: current_user && @event.ticket_waitlist_entries.active.find_by(user: current_user)&.buyer_state
+      }
+    end
     options[:reveal_image_note] = reveal_image_note?(options[:current_participant])
     options
   end
@@ -296,17 +352,6 @@ class Api::V1::EventsController < Api::BaseController
       (participant.payment_status.nil? || participant.payment_status == "succeeded")
   end
 
-  def personalization_options
-    return {} unless current_user
-    team_ids = Event.team_for(current_user).pluck(:id).to_set
-    {
-      viewer_id: current_user.id,
-      event_team_ids: team_ids,
-      attending_ids: current_user.participants.where(status: "attending", payment_status: [nil, "succeeded"]).pluck(:event_id).to_set | team_ids,
-      starred_ids: Comment.where(user_id: current_user.id, comment_type: "star", item_type: "Event", removed: false)
-                          .pluck(:item_id).to_set
-    }
-  end
 
   # A group's admins hear about events created in their group by someone else —
   # the submission they may have to review, or at minimum didn't know about.
@@ -325,13 +370,6 @@ class Api::V1::EventsController < Api::BaseController
     EventSubmittedMailJob.perform_later(event_id: event.id)
   end
 
-  # Email every attending participant that the event was cancelled (with an .ics
-  # calendar cancellation). The walk over participants happens in the job, not
-  # here, so cancelling a large event costs this request a single enqueue.
-  def notify_attendees_of_cancellation
-    EventAttendeeMailJob.perform_later(event_id: @event.id, mailer_action: "cancelled")
-  end
-
   # Email attendees an updated invite (bumped SEQUENCE) so their calendars update.
   def notify_attendees_of_update
     EventAttendeeMailJob.perform_later(event_id: @event.id, mailer_action: "updated")
@@ -344,40 +382,9 @@ class Api::V1::EventsController < Api::BaseController
     (@event.saved_changes.keys & CALENDAR_FIELDS).any?
   end
 
-  # Validates that referenced venue/track belong to the event's group and, for a
-  # venue, that the requested time is actually bookable. Returns an error string
-  # or nil. Shared by create and update.
-  def reference_error(event)
-    if event.track_id
-      track = Track.find_by(id: event.track_id)
-      return "track not found" unless track
-      return "track does not belong to this group" unless track.group_id == event.group_id
-    end
-
-    if event.venue_id
-      venue = Venue.find_by(id: event.venue_id)
-      return "venue not found" unless venue
-      # An archived venue can't take a NEW booking, but an event already sitting
-      # in one must stay editable — otherwise archiving a venue would freeze
-      # every event booked there. venue_id_changed? is true on create and on a
-      # real venue change, false when the caller is editing something else.
-      return "venue not found" if venue.archived? && event.venue_id_changed?
-      group = Group.find_by(id: event.group_id)
-      return "venue does not belong to this group" unless group && group.venue_group_ids.include?(venue.group_id)
-      if event.max_participant && venue.capacity && event.max_participant > venue.capacity
-        return "event capacity exceeds the venue capacity"
-      end
-      ok, message = venue.check_availability(event.start_time, event.end_time, event.timezone,
-        event.persisted? ? event.id : nil)
-      return message unless ok
-    end
-
-    nil
-  end
-
   def event_params
     params.require(:event).permit(:title, :content, :notes, :image_url, :image_note, :pinned,
-      :start_time, :end_time, :timezone,
+      :start_time, :end_time, :timezone, :city,
       :status, :visibility, :group_id, :place_id, :venue_id, :track_id, :meeting_url,
       :external_url, :max_participant, :require_approval, :category, :kind,
       tags: [], requirement_tags: [])
@@ -389,35 +396,6 @@ class Api::V1::EventsController < Api::BaseController
   def gate_pinned!(attrs, group)
     return unless attrs.key?("pinned")
     attrs.delete("pinned") unless group && GroupPolicy.new(current_user, group).manage?
-  end
-
-  # When a group requires review, a non-manager's submission is forced into
-  # "pending" server-side — trusting the client's own `status` here would let
-  # anyone bypass the review by simply not sending it (or sending
-  # "published"). A manager/owner's own event skips review, matching
-  # #notify_group_admins_of_submission's "not news to themselves" logic. Draft
-  # is left alone: saving a draft isn't a submission yet.
-  def gate_approval!(attrs, group)
-    return unless group&.require_event_approval
-    return if attrs[:status] == "draft"
-    return if GroupPolicy.new(current_user, group).manage?
-
-    attrs[:status] = "pending"
-  end
-
-  # #update allows the event's own owner (and co-hosts) to edit — but a
-  # pending event is a submission awaiting a manager's review, and update?
-  # doesn't distinguish "editing my details" from "editing myself into
-  # published". Without this, the owner could bypass the entire approval gate
-  # by simply PATCHing status back to "published" themselves. Silently drop
-  # the attempted status change (matching gate_pinned!'s style) rather than
-  # 403 the whole update over one field.
-  def gate_pending_status!(attrs, event)
-    return unless attrs.key?("status")
-    return unless event.status == "pending"
-    return if GroupPolicy.new(current_user, event.group).manage?
-
-    attrs.delete("status")
   end
 
   # Create co-hosts/speakers passed inline with the event. Guards item_type
@@ -447,6 +425,19 @@ class Api::V1::EventsController < Api::BaseController
     raise InvalidChild, result.error unless result.ok?
   end
 
+  # Money always lands in the event owner's account, so a card payment method
+  # may only name one of the owner's keys — same rule TicketsController
+  # enforces on the standalone ticket endpoints.
+  def nested_wechat_organizer_error(event, payment_methods)
+    return unless Array(payment_methods).any? { |pm| (pm["chain"] || pm[:chain]) == "wechat" }
+
+    group_role = ->(user_id) { event.group.memberships.exists?(user_id: user_id, role: %w[manager owner]) }
+    return "only a group manager or owner may set up a WeChat-paid ticket" unless group_role.call(current_user.id)
+    return "the event owner must be a group manager or owner for a WeChat-paid ticket" unless event.owner_id.present? && group_role.call(event.owner_id)
+
+    nil
+  end
+
   def reject_foreign_stripe_settings!(event, payment_methods)
     ids = Array(payment_methods).filter_map { |pm| pm[:stripe_setting_id].presence }
     return if ids.empty?
@@ -470,6 +461,12 @@ class Api::V1::EventsController < Api::BaseController
           :receiver_address, :price, :protocol, :stripe_setting_id, chains: []]).to_h
       permitted["group_id"] = group_id if permitted["group_id"].blank?
       reject_foreign_stripe_settings!(event, permitted["payment_methods_attributes"])
+      # Same two refusals as TicketsController#wechat_organizer_rejected?. That
+      # method reads params[:ticket] and renders, so it cannot run against this
+      # array inside the event transaction. Raising rolls the event back.
+      if (message = nested_wechat_organizer_error(event, permitted["payment_methods_attributes"]))
+        raise InvalidChild, message
+      end
       event.tickets.create!(permitted)
     end
   end
@@ -490,10 +487,11 @@ class Api::V1::EventsController < Api::BaseController
   # the event was created.
   def normalize_times!(attrs, group:, current_tz: nil)
     tzid = attrs[:timezone].presence || current_tz.presence || group&.timezone.presence
-    zone = tzid && ActiveSupport::TimeZone[tzid]
+    tzid = "Asia/Hong_Kong" if tzid == "Hongkong"
+    zone = Time.find_zone(tzid)
     return unless zone
 
-    attrs[:timezone] = zone.name if attrs[:timezone].blank?
+    attrs[:timezone] = zone.name if attrs[:timezone].blank? || attrs[:timezone] == "Hongkong"
 
     %i[start_time end_time].each do |key|
       next if attrs[key].blank?

@@ -22,8 +22,8 @@ class EventCalendar
 
   # One event as a standalone calendar. method: REQUEST | CANCEL | PUBLISH.
   # attendee: an email to mark as the invitee (for REQUEST/CANCEL invites).
-  def self.for_event(event, method: "PUBLISH", attendee: nil)
-    build([event], method: method, attendee: attendee)
+  def self.for_event(event, method: "PUBLISH", attendee: nil, redact_details: false)
+    build([event], method: method, attendee: attendee, redact_details: redact_details)
   end
 
   # Many events as a subscribable feed (always PUBLISH).
@@ -31,7 +31,7 @@ class EventCalendar
     build(events.to_a, method: "PUBLISH", calendar_name: name)
   end
 
-  def self.build(events, method:, attendee: nil, calendar_name: nil)
+  def self.build(events, method:, attendee: nil, calendar_name: nil, redact_details: false)
     cal = Icalendar::Calendar.new
     cal.prodid    = "-//#{ApplicationMailer::BRAND_NAME}//soon//EN"
     cal.ip_method = method
@@ -42,8 +42,8 @@ class EventCalendar
     seen_zones = {}
     events.each do |event|
       tzid = event.event_timezone
-      add_vtimezone(cal, tzid, event.start_time, seen_zones)
-      cal.event { |e| populate(e, event, tzid, method, attendee) }
+      add_vtimezone(cal, tzid, event.start_time, seen_zones) unless redact_details
+      cal.event { |e| populate(e, event, tzid, method, attendee, redact_details) }
     end
     cal.to_ical
   end
@@ -62,19 +62,18 @@ class EventCalendar
     nil
   end
 
-  def self.populate(entry, event, tzid, method, attendee)
+  def self.populate(entry, event, tzid, method, attendee, redact_details)
     cancelled = method == "CANCEL" || event.cancelled?
-    starts = zoned_value(event.start_time, tzid)
-    ends   = zoned_value(event.end_time || event.start_time + 1.hour, tzid)
-
-    entry.uid         = uid_for(event)
-    entry.dtstamp     = utc_value(event.updated_at)
-    entry.dtstart     = starts
-    entry.dtend       = ends
-    entry.summary     = event.title
-    entry.description = description_for(event)
-    entry.location    = event.location_text if event.location_text.present?
-    entry.url         = event_url(event)
+    entry.uid     = uid_for(event)
+    entry.dtstamp = utc_value(event.updated_at)
+    unless redact_details
+      entry.dtstart     = zoned_value(event.start_time, tzid)
+      entry.dtend       = zoned_value(event.end_time || event.start_time + 1.hour, tzid)
+      entry.summary     = event.title
+      entry.description = description_for(event)
+      entry.location    = event.location_text if event.location_text.present?
+      entry.url         = event_url(event)
+    end
     entry.sequence    = event.updated_at.to_i
     entry.status      = cancelled ? "CANCELLED" : "CONFIRMED"
     entry.organizer   = Icalendar::Values::CalAddress.new(

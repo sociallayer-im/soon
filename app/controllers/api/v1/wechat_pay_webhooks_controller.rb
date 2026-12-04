@@ -39,6 +39,9 @@ class Api::V1::WechatPayWebhooksController < Api::BaseController
     WechatPayWebhookJob.perform_later(envelope["id"])
     head :no_content
   rescue ActiveRecord::RecordNotUnique
+    duplicate = WechatPayEvent.find_by!(id: envelope["id"], wechat_pay_setting_id: setting.id)
+    duplicate.increment!(:delivery_count)
+    WechatPayWebhookJob.perform_later(duplicate.id) unless duplicate.processed_at
     # Already stored — the retry has done its job. Acknowledge so it stops.
     head :no_content
   rescue JSON::ParserError

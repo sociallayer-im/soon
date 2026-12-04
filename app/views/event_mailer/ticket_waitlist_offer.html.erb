@@ -1,0 +1,4 @@
+<h1>A ticket is available</h1>
+<p>A place is available for <strong><%= @ticket.title %></strong> at <strong><%= @event.title %></strong>.</p>
+<p>Open the event and register while tickets are available. The event's approval and payment requirements still apply.</p>
+<%= cta_button "Open ticket", @checkout_url %>
