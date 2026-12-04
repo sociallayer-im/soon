@@ -136,6 +136,12 @@ class Event < ApplicationRecord
   # see EventsController#pending_approval — must stay unlisted until then, same
   # as a draft), plus anything they own or manage (group admin/owner). Callers
   # still scope by group membership on top of this.
+
+  # List queries (index, discover, search) render EventBlueprint's default view,
+  # which never reads these. content can be several MB of base64 images, and
+  # Postgres would otherwise ship it to Rails for every row on the page.
+  LIST_EXCLUDED_COLUMNS = %w[content notes image_note op_assigned_users op_labels op_priority op_status].freeze
+  scope :list_columns, -> { select(*(column_names - LIST_EXCLUDED_COLUMNS).map { |c| arel_table[c] }) }
   scope :visible_to, ->(user) {
     managed = Membership.where(user_id: user&.id, role: %w[manager owner]).select(:group_id)
     # NULL-safe on purpose: `status` has a default but no NOT NULL constraint,

@@ -10,9 +10,10 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_04_110000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_04_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
+  enable_extension "pg_trgm"
 
   create_table "activities", id: :string, force: :cascade do |t|
     t.string "action", null: false
@@ -27,6 +28,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_110000) do
     t.index ["created_at"], name: "index_activities_on_created_at"
     t.index ["initiator_id"], name: "index_activities_on_initiator_id"
     t.index ["item_type", "item_id"], name: "index_activities_on_item_type_and_item_id"
+    t.index ["receiver_id", "created_at"], name: "index_activities_on_receiver_id_and_created_at"
     t.index ["receiver_id"], name: "index_activities_on_receiver_id"
   end
 
@@ -345,6 +347,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_110000) do
     t.string "item_type"
     t.string "name", null: false
     t.datetime "updated_at", null: false
+    t.index ["item_type", "item_id"], name: "index_domains_on_item_type_and_item_id"
     t.index ["name"], name: "index_domains_on_name", unique: true
   end
 
@@ -419,11 +422,16 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_110000) do
     t.string "venue_id"
     t.string "visibility", default: "normal", comment: "normal | open_registration | unlisted"
     t.index ["city"], name: "index_events_on_city"
+    t.index ["end_time"], name: "index_events_on_end_time"
     t.index ["form_id"], name: "index_events_on_form_id"
+    t.index ["group_id", "start_time"], name: "index_events_on_group_id_and_start_time"
     t.index ["group_id"], name: "index_events_on_group_id"
+    t.index ["id"], name: "index_events_cancelling", where: "((status)::text = 'cancelling'::text)"
     t.index ["owner_id"], name: "index_events_on_owner_id"
     t.index ["place_id"], name: "index_events_on_place_id"
+    t.index ["recurring_id"], name: "index_events_on_recurring_id", where: "(recurring_id IS NOT NULL)"
     t.index ["ref_id"], name: "index_events_on_ref_id", where: "(ref_id IS NOT NULL)"
+    t.index ["title"], name: "index_events_on_title_trgm", opclass: :gin_trgm_ops, using: :gin
     t.index ["track_id"], name: "index_events_on_track_id"
     t.index ["venue_id"], name: "index_events_on_venue_id"
   end
@@ -581,6 +589,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_110000) do
     t.string "target_type", null: false
     t.datetime "updated_at", null: false
     t.string "user_id", null: false
+    t.index ["target_type", "target_id"], name: "index_follows_active_on_target", where: "((status)::text = 'active'::text)"
     t.index ["user_id", "target_type", "target_id"], name: "index_follows_on_user_id_and_target_type_and_target_id", unique: true
     t.index ["user_id"], name: "index_follows_on_user_id"
   end
@@ -754,7 +763,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_110000) do
     t.string "status", default: "sending", null: false, comment: "sending | requesting | accepted | cancelled | revoked"
     t.string "ticket_id"
     t.datetime "updated_at", null: false
+    t.index "lower(btrim((receiver_address)::text))", name: "index_group_invites_pending_email", where: "(((status)::text = 'sending'::text) AND ((receiver_address_type)::text = 'email'::text))"
     t.index ["group_id"], name: "index_group_invites_on_group_id"
+    t.index ["receiver_address"], name: "index_group_invites_pending_phone", where: "(((status)::text = 'sending'::text) AND ((receiver_address_type)::text = 'phone'::text))"
     t.index ["receiver_id"], name: "index_group_invites_on_receiver_id"
     t.index ["sender_id"], name: "index_group_invites_on_sender_id"
   end

@@ -26,7 +26,7 @@ class Api::V1::EventsController < Api::BaseController
   # is_attending/is_starred/is_owner flags.
   def index
     cache_when_anonymous!(max_age: 30)
-    scope = Event.includes(:group, :place, :venue, :owner, :track, tickets: :payment_methods).visible_to(current_user)
+    scope = Event.list_columns.includes(:group, :place, :venue, :owner, :track, tickets: :payment_methods).visible_to(current_user)
     scope = apply_filters(scope).with_track_access(current_user)
     render_collection scope, blueprint: EventBlueprint, **personalization_options
   end
@@ -38,6 +38,13 @@ class Api::V1::EventsController < Api::BaseController
   # doesn't depend on it.
   def show
     authorize @event
+    # :extended renders each participant's user, the roles and the tickets;
+    # without this an event with 60 attendees took 68 queries.
+    ActiveRecord::Associations::Preloader.new(
+      records: [ @event ],
+      associations: [ :group, :place, :venue, :owner, :track, :event_roles,
+                      { participants: :user }, { tickets: :payment_methods } ]
+    ).call
     render json: EventBlueprint.render(@event, view: :extended, **show_options)
   end
 

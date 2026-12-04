@@ -518,4 +518,32 @@ class Api::V1::RecurringControllerTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_entity
     assert_match "already booked", json_response["error"]
   end
+
+  test "show costs the same number of queries for a short and a long series" do
+    ids = [ 2, 8 ].map do |n|
+      post "/api/v1/recurring", params: {
+        group_id: @group.id, interval: "week", event_count: n,
+        start_time: base_start.iso8601, end_time: (base_start + 2.hours).iso8601,
+        title: "Series #{n}", status: "published"
+      }, headers: auth_headers(@owner)
+      json_response["id"]
+    end
+    short, long = ids.map { |id| count_queries { get "/api/v1/recurring/#{id}" } }
+    assert_response :success
+    assert_equal 8, json_response["events"].size
+    assert_equal short, long, "recurring#show went from #{short} to #{long} queries as the series grew"
+  end
+
+  private
+
+  def count_queries
+    n = 0
+    sub = ActiveSupport::Notifications.subscribe("sql.active_record") do |*, payload|
+      n += 1 unless payload[:name].to_s =~ /SCHEMA|TRANSACTION/
+    end
+    yield
+    n
+  ensure
+    ActiveSupport::Notifications.unsubscribe(sub)
+  end
 end

@@ -20,7 +20,7 @@ class Api::V1::DiscoverController < Api::BaseController
     popups = Group.where(active: true).where("group_tags && ARRAY['top']::varchar[]")
                   .where.not("group_tags && ARRAY['hidden']::varchar[]")
                   .order(start_date: :desc).limit(50)
-    events = Event.includes(:group, :place, :venue, :owner, :track, tickets: :payment_methods)
+    events = Event.list_columns.includes(:group, :place, :venue, :owner, :track, tickets: :payment_methods)
                   .with_track_access(nil).where(visibility: %w[normal open_registration], status: "published")
                   .where("end_time >= ?", Time.current).order(:start_time).limit(20)
 
@@ -42,12 +42,12 @@ class Api::V1::DiscoverController < Api::BaseController
                        .order(:created_at).limit(40)
 
     render json: {
-      groups: JSON.parse(GroupBlueprint.render(featured)),
+      groups: GroupBlueprint.render_as_hash(featured),
       # :card, not the default view — the community card shows member and event
       # counts, and those two fields only exist there.
-      communities: JSON.parse(GroupBlueprint.render(communities, view: :card)),
-      popup_cities: JSON.parse(GroupBlueprint.render(popups, view: :card)),
-      events: JSON.parse(EventBlueprint.render(events))
+      communities: GroupBlueprint.render_as_hash(communities, view: :card),
+      popup_cities: GroupBlueprint.render_as_hash(popups, view: :card),
+      events: EventBlueprint.render_as_hash(events)
     }
   end
 
@@ -57,7 +57,7 @@ class Api::V1::DiscoverController < Api::BaseController
     return render json: { events: [], groups: [], users: [], badge_classes: [] } if q.length < 2
 
     like = "%#{Event.sanitize_sql_like(q)}%"
-    events = Event.includes(:group, :place, :venue, :owner, :track, tickets: :payment_methods)
+    events = Event.list_columns.includes(:group, :place, :venue, :owner, :track, tickets: :payment_methods)
                   .with_track_access(nil).where(visibility: %w[normal open_registration], status: "published")
                   .where("title ILIKE ?", like).order(start_time: :desc).limit(10)
     groups = Group.where(active: true)
@@ -67,10 +67,10 @@ class Api::V1::DiscoverController < Api::BaseController
     badge_classes = BadgeClass.where("name ILIKE :q OR title ILIKE :q", q: like).limit(10)
 
     render json: {
-      events: JSON.parse(EventBlueprint.render(events)),
-      groups: JSON.parse(GroupBlueprint.render(groups)),
-      users: JSON.parse(UserBlueprint.render(users)),
-      badge_classes: JSON.parse(BadgeClassBlueprint.render(badge_classes))
+      events: EventBlueprint.render_as_hash(events),
+      groups: GroupBlueprint.render_as_hash(groups),
+      users: UserBlueprint.render_as_hash(users),
+      badge_classes: BadgeClassBlueprint.render_as_hash(badge_classes)
     }
   end
 end

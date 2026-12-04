@@ -73,7 +73,33 @@ class GroupBlueprint < Blueprinter::Base
     # Source is active_venues (archived: false) but the key stays `venues` —
     # removed venues are soft-deleted and must not appear in any list.
     association :active_venues, blueprint: VenueBlueprint, name: :venues
-    association :memberships, blueprint: MembershipBlueprint
+
+    # No roster here: muShenzhen's 375 memberships were 109 KB of a 118 KB group
+    # page. Pages that list members fetch GET /groups/:id/memberships; the rest
+    # only need the viewer's own row, the owner and the counts below.
+    field :managers_count do |group|
+      if group.memberships.loaded?
+        group.memberships.count { |m| m.role == "manager" }
+      else
+        group.memberships.where(role: "manager").count
+      end
+    end
+    association :owner, blueprint: UserBlueprint do |group|
+      if group.memberships.loaded?
+        group.memberships.find { |m| m.role == "owner" }&.user
+      else
+        group.memberships.includes(:user).find_by(role: "owner")&.user
+      end
+    end
+    # The signed-in viewer's own row (role, expiry, admin_notification, teams);
+    # null for a non-member, absent for an anonymous request.
+    association :current_membership, blueprint: MembershipBlueprint,
+      if: ->(_n, _g, options) { options[:viewer_id].present? } do |group, options|
+      group.memberships.includes(user: :teams).find_by(user_id: options[:viewer_id])
+    end
+    # Transition only: ?include=memberships for clients built before the split.
+    association :memberships, blueprint: MembershipBlueprint,
+      if: ->(_n, _g, options) { options[:include_memberships] }
   end
 
   view :extended do

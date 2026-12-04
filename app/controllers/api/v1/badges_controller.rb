@@ -30,7 +30,7 @@ class Api::V1::BadgesController < Api::BaseController
     # timestamp (e.g. everything the migration backfilled with `NOW`), and an
     # undecided tiebreak would let ties shuffle between pages, causing
     # requestAllPages callers to see duplicate/missing rows across pages.
-    render_collection badges.includes(:badge_class, :creator, :owner).order(created_at: :desc, id: :asc),
+    render_collection badges.includes(:creator, :owner, badge_class: :creator).order(created_at: :desc, id: :asc),
       blueprint: BadgeBlueprint
   end
 

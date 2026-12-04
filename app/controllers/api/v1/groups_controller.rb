@@ -40,8 +40,13 @@ class Api::V1::GroupsController < Api::BaseController
     # soon as there is a current_user, so a signed-in response is never stored.
     authenticate_optional!
     cache_when_anonymous!(max_age: 30)
-    group = Group.with_detail_associations.resolve!(params[:id])
+    # ?include=memberships keeps the old embedded roster for clients built
+    # before the roster moved to GET /groups/:id/memberships.
+    with_roster = params[:include].to_s.split(",").include?("memberships")
+    group = (with_roster ? Group.with_detail_associations : Group.with_detail_summary).resolve!(params[:id])
     render json: GroupBlueprint.render(group, view: :detail,
+                                       include_memberships: with_roster,
+                                       viewer_id: current_user&.id,
                                        member_group_ids: member_group_ids,
                                        managed_group_ids: managed_group_ids,
                                        visible_tracks: group.tracks.merge(Track.visible_to(current_user)))
@@ -52,7 +57,7 @@ class Api::V1::GroupsController < Api::BaseController
   def freeze
     authorize @group
     @group.update!(active: false)
-    render json: GroupBlueprint.render(@group, view: :detail, member_group_ids: member_group_ids,
+    render json: GroupBlueprint.render(@group, view: :detail, viewer_id: current_user&.id, member_group_ids: member_group_ids,
                                        managed_group_ids: managed_group_ids)
   end
 
@@ -88,7 +93,7 @@ class Api::V1::GroupsController < Api::BaseController
     # Enqueued after the transaction commits, not inside it — a job picked up
     # before the commit lands would look up a group that isn't there yet.
     GroupRegisteredMailJob.perform_later(group_id: group.id)
-    render json: GroupBlueprint.render(group, view: :detail,
+    render json: GroupBlueprint.render(group, view: :detail, viewer_id: current_user&.id,
                                        member_group_ids: member_group_ids,
                                        managed_group_ids: managed_group_ids), status: :created
   rescue ActiveRecord::RecordInvalid => e
@@ -107,7 +112,7 @@ class Api::V1::GroupsController < Api::BaseController
     end
 
     if @group.update(attrs)
-      render json: GroupBlueprint.render(@group, view: :detail,
+      render json: GroupBlueprint.render(@group, view: :detail, viewer_id: current_user&.id,
                                          member_group_ids: member_group_ids,
                                          managed_group_ids: managed_group_ids)
     else

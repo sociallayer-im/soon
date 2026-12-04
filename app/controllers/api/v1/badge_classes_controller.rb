@@ -36,7 +36,7 @@ class Api::V1::BadgeClassesController < Api::BaseController
     scope = scope.joins(:group).where(groups: { name: params[:group_handle] }) if params[:group_handle].present?
     # See badges_controller#index: created_at alone isn't a stable sort key,
     # and ties would shuffle between pages under requestAllPages.
-    render_collection scope.order(created_at: :desc, id: :asc), blueprint: BadgeClassBlueprint
+    render_collection scope.includes(:creator).order(created_at: :desc, id: :asc), blueprint: BadgeClassBlueprint
   end
 
   # GET /api/v1/badge_classes/by_user

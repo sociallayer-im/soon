@@ -198,13 +198,13 @@ class Api::BaseController < ActionController::API
     limit = params.fetch(:limit, PAGY_DEFAULT_LIMIT).to_i
     limit = PAGY_DEFAULT_LIMIT if limit <= 0
     pagy = Pagy::Offset.new(
-      count: scope.count,
+      count: scope.count(:all),
       page: params.fetch(:page, 1).to_i,
       limit: [ limit, PAGY_MAX_LIMIT ].min
     )
     records = pagy.records(scope)
     render json: {
-      data: JSON.parse(blueprint.render(records, **blueprint_opts)),
+      data: blueprint.render_as_hash(records, **blueprint_opts),
       meta: pagy_metadata(pagy)
     }
   end

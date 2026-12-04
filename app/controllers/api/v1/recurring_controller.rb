@@ -19,7 +19,12 @@ class Api::V1::RecurringController < Api::BaseController
     # non-draft occurrences; the owner and group managers still see all of them.
     # Passed in explicitly because the blueprint's association would otherwise
     # render the unfiltered `recurring.events`.
-    events = recurring.events.visible_to(current_user).with_track_access(current_user).order(:start_time)
+    # Each occurrence renders EventBlueprint's default view (group, place,
+    # venue, owner, track, ticket prices) — preload them, or a 100-event series
+    # is ~500 queries.
+    events = recurring.events.list_columns
+      .includes(:group, :place, :venue, :owner, :track, tickets: :payment_methods)
+      .visible_to(current_user).with_track_access(current_user).order(:start_time)
     return render_not_found if events.empty? && recurring.events.where(track_id: Track.private_tracks.select(:id)).exists?
 
     render json: RecurringBlueprint.render(recurring, view: :with_events, visible_events: events)

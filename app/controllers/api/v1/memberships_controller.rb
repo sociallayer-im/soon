@@ -7,7 +7,10 @@ class Api::V1::MembershipsController < Api::BaseController
 
   # GET /api/v1/groups/:group_id/memberships
   def index
-    render_collection @group.memberships.includes(user: :teams),
+    # Owner, managers, members; then oldest first, so pages are stable.
+    roster = @group.memberships.includes(user: :teams)
+      .order(Arel.sql("CASE memberships.role WHEN 'owner' THEN 0 WHEN 'manager' THEN 1 ELSE 2 END"), :created_at, :id)
+    render_collection roster,
                       blueprint: MembershipBlueprint, member_group_ids: member_group_ids
   end
 

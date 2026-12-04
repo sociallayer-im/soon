@@ -78,6 +78,11 @@ class Group < ApplicationRecord
     includes(:parent, :children, { tracks: :group }, { active_venues: :place },
              :teams, { memberships: { user: :teams } })
   }
+  # The same without the roster: GroupBlueprint :detail reads the owner, the
+  # viewer's own membership and the manager count with three small queries.
+  scope :with_detail_summary, -> {
+    includes(:parent, :children, { tracks: :group }, { active_venues: :place }, :teams)
+  }
 
   # Looks a group up by primary key OR unique slug — API paths accept either
   # (/groups/0GA2... or /groups/edge-city). Raises RecordNotFound like find.
