@@ -48,8 +48,8 @@ class SocialProfile < ApplicationRecord
   # Published, not taken down, and its author still an active member: someone
   # who leaves (or whose membership lapses) drops out of the list without
   # losing the card, and is back on rejoining.
-  scope :listed, -> {
-    published.not_hidden.where(
+  scope :listed, ->(include_hidden: false) {
+    (include_hidden ? published : published.not_hidden).where(
       "EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = social_profiles.user_id " \
       "AND m.group_id = social_profiles.group_id AND (m.expires_at IS NULL OR m.expires_at > ?))", Time.current
     )

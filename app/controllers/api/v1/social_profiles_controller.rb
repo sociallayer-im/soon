@@ -27,7 +27,9 @@ class Api::V1::SocialProfilesController < Api::BaseController
   def index
     return render_not_found unless SocialProfilePolicy.can_view_group?(current_user, @group)
 
-    scope = @group.social_profiles.listed.includes(:user)
+    # Managers also see cards they have hidden (flagged `hidden`), or a
+    # hidden card could only be found again by its URL.
+    scope = (group_manager? ? @group.social_profiles.listed(include_hidden: true) : @group.social_profiles.listed).includes(:user)
     scope = scope.where("? = ANY(role_tags)", params[:role_tag].to_s) if params[:role_tag].present?
     scope = scope.where("? = ANY(field_tags)", params[:field_tag].to_s) if params[:field_tag].present?
     scope = scope.search(params[:q])
@@ -133,10 +135,14 @@ class Api::V1::SocialProfilesController < Api::BaseController
     ).to_h
   end
 
+  def group_manager?
+    @group_manager = !!GroupPolicy.new(current_user, @group).manage? if @group_manager.nil?
+    @group_manager
+  end
+
   def list_options
-    manager = !!GroupPolicy.new(current_user, @group).manage?
     member = !!current_user&.memberships&.active&.exists?(group: @group)
-    { current_user: current_user, manager: manager, member: member }
+    { current_user: current_user, manager: group_manager?, member: member }
   end
 
   def render_profile(profile, status: :ok)

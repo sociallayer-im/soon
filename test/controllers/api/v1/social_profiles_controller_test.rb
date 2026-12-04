@@ -75,6 +75,7 @@ class Api::V1::SocialProfilesControllerTest < ActionDispatch::IntegrationTest
   test "only active members may write; tickets alone do not count" do
     save_mine(@stranger, { social_profile: { headline: "hi" } })
     assert_response :forbidden
+    assert_match(/active members/, json_response["error"])
 
     Membership.find_by(user: @member, group: @group).update!(expires_at: 1.day.ago)
     save_mine(@member, { social_profile: { headline: "hi" } })
@@ -131,6 +132,10 @@ class Api::V1::SocialProfilesControllerTest < ActionDispatch::IntegrationTest
 
     get "/api/v1/social_profiles/#{profile.id}", headers: auth_headers(@member2)
     assert_response :not_found
+    get "/api/v1/groups/#{@group.id}/social_profiles", headers: auth_headers(@member2)
+    assert_equal 0, json_response["data"].size
+    get "/api/v1/groups/#{@group.id}/social_profiles", headers: auth_headers(@owner)
+    assert_equal [ true ], json_response["data"].map { |p| p["hidden"] }, "managers still find hidden cards"
     get "/api/v1/social_profiles/#{profile.id}", headers: auth_headers(@member)
     assert_response :ok
     assert json_response["hidden"]

@@ -16,6 +16,15 @@ class SocialProfilePolicy < ApplicationPolicy
   def destroy? = author? || manages_group?
   def hide? = manages_group?
 
+  # Shown as-is by the frontend (Api::BaseController's Pundit rescue).
+  def denial_message(query, locale: :en)
+    return unless %w[create? update?].include?(query.to_s) && record.group
+
+    group = record.group.display_name.presence || record.group.name
+    locale.to_s == "zh" ? "只有 #{group} 的有效成员可以创建或编辑社区名片。" :
+                          "Only active members of #{group} can create or edit a community profile."
+  end
+
   def manages_group?
     !!GroupPolicy.new(user, record.group).manage?
   end
