@@ -36,6 +36,9 @@ class User < ApplicationRecord
   has_many :oauth_authorization_codes, dependent: :destroy
   has_many :follows, dependent: :delete_all
   has_many :blocks, dependent: :delete_all
+  # Direct messages: the person leaves their conversations; what they sent
+  # stays for the other side (messages.sender_id is nulled by the database).
+  has_many :conversation_members, dependent: :delete_all
   has_many :reports, dependent: :delete_all
   has_many :campaigns, foreign_key: "owner_id", dependent: :destroy
 
@@ -54,6 +57,7 @@ class User < ApplicationRecord
   validates :phone, uniqueness: true, allow_nil: true
   validates :eth,   uniqueness: true, allow_nil: true
   validates :sol,   uniqueness: true, allow_nil: true
+  validates :dm_policy, inclusion: { in: %w[everyone community following nobody] }
   validates :wechat_openid,  uniqueness: true, allow_nil: true
   validates :wechat_unionid, uniqueness: true, allow_nil: true
   validates :wechat_web_openid, uniqueness: true, allow_nil: true

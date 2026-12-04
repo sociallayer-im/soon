@@ -54,6 +54,11 @@ Rails.application.configure do
       class: "TicketRefundRecoveryJob",
       description: "Recover interrupted Stripe and WeChat ticket refunds"
     },
+    direct_message_digest: {
+      cron: "*/30 * * * *",
+      class: "DirectMessageDigestJob",
+      description: "Email people with direct messages unread for 30+ minutes, at most once a day"
+    },
     stripe_reconciliation: {
       cron: "17 4 * * *", # daily, off-peak
       class: "StripeReconciliationJob",

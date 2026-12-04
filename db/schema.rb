@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_04_100000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_04_110000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -272,6 +272,31 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_100000) do
     t.index ["group_id", "status", "published_at"], name: "idx_on_group_id_status_published_at_d92397943e"
     t.index ["group_id"], name: "index_community_projects_on_group_id"
     t.index ["user_id"], name: "index_community_projects_on_user_id"
+  end
+
+  create_table "conversation_members", id: :string, force: :cascade do |t|
+    t.datetime "cleared_at"
+    t.string "conversation_id", null: false
+    t.datetime "created_at", null: false
+    t.datetime "last_read_at"
+    t.datetime "muted_at"
+    t.string "status", default: "inbox", null: false, comment: "inbox | request"
+    t.datetime "updated_at", null: false
+    t.string "user_id", null: false
+    t.index ["conversation_id", "user_id"], name: "index_conversation_members_on_conversation_id_and_user_id", unique: true
+    t.index ["user_id", "status"], name: "index_conversation_members_on_user_id_and_status"
+  end
+
+  create_table "conversations", id: :string, force: :cascade do |t|
+    t.datetime "created_at", null: false
+    t.string "created_by_id", null: false
+    t.datetime "last_message_at"
+    t.datetime "updated_at", null: false
+    t.string "user_high_id", null: false
+    t.string "user_low_id", null: false
+    t.index ["created_by_id", "created_at"], name: "index_conversations_on_created_by_id_and_created_at"
+    t.index ["user_high_id"], name: "index_conversations_on_user_high_id"
+    t.index ["user_low_id", "user_high_id"], name: "index_conversations_on_user_low_id_and_user_high_id", unique: true
   end
 
   create_table "coupon_redemptions", id: :string, force: :cascade do |t|
@@ -927,6 +952,15 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_100000) do
     t.index ["group_id"], name: "index_memberships_on_group_id"
     t.index ["user_id", "group_id"], name: "index_memberships_on_user_id_and_group_id", unique: true
     t.index ["user_id"], name: "index_memberships_on_user_id"
+  end
+
+  create_table "messages", id: :string, force: :cascade do |t|
+    t.text "body", null: false
+    t.string "conversation_id", null: false
+    t.datetime "created_at", null: false
+    t.string "sender_id"
+    t.index ["conversation_id", "created_at"], name: "index_messages_on_conversation_id_and_created_at"
+    t.index ["sender_id", "created_at"], name: "index_messages_on_sender_id_and_created_at"
   end
 
   create_table "oauth_access_tokens", id: :string, force: :cascade do |t|
@@ -1666,6 +1700,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_100000) do
     t.text "bio"
     t.datetime "created_at", null: false
     t.jsonb "data", default: {}
+    t.datetime "dm_digest_sent_at"
+    t.boolean "dm_email", default: true, null: false
+    t.string "dm_policy", default: "community", null: false
     t.string "email"
     t.string "eth"
     t.jsonb "fed_also_known_as", default: [], null: false
@@ -1841,6 +1878,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_100000) do
   add_foreign_key "community_project_members", "users"
   add_foreign_key "community_projects", "groups"
   add_foreign_key "community_projects", "users"
+  add_foreign_key "conversation_members", "conversations"
+  add_foreign_key "conversation_members", "users"
   add_foreign_key "coupon_redemptions", "coupons"
   add_foreign_key "coupon_redemptions", "orders"
   add_foreign_key "coupon_redemptions", "users"
@@ -1883,6 +1922,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_100000) do
   add_foreign_key "markers", "users", column: "owner_id"
   add_foreign_key "memberships", "groups"
   add_foreign_key "memberships", "users"
+  add_foreign_key "messages", "conversations"
+  add_foreign_key "messages", "users", column: "sender_id", on_delete: :nullify
   add_foreign_key "oauth_access_tokens", "oauth_applications", column: "application_id"
   add_foreign_key "oauth_access_tokens", "users"
   add_foreign_key "oauth_applications", "groups"

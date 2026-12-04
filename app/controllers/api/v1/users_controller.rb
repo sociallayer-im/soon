@@ -136,7 +136,7 @@ class Api::V1::UsersController < Api::BaseController
   # data is a closed key list, merged onto the stored hash so one field does
   # not wipe the rest.
   def user_params
-    permitted = params.require(:user).permit(:name, :nickname, :bio, :image_url, data: USER_DATA_KEYS)
+    permitted = params.require(:user).permit(:name, :nickname, :bio, :image_url, :dm_policy, :dm_email, data: USER_DATA_KEYS)
     raw = params[:user][:data] if params[:user].respond_to?(:[])
     permitted[:data] = merge_whitelisted_data(current_user, raw, USER_DATA_KEYS) if raw.present?
     permitted

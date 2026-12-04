@@ -129,6 +129,23 @@ Rails.application.routes.draw do
         end
       end
       resources :blocks, only: %i[index create destroy]
+      # Direct messages. Off unless MESSAGES_ENABLED is set — design/DIRECT_MESSAGES.md.
+      resources :conversations, only: %i[index show create destroy] do
+        collection do
+          get :unread_count
+        end
+        member do
+          get  :messages
+          post :messages, action: :create_message
+          post :read
+          post :accept
+          post :mute
+          post :unmute
+        end
+      end
+      get  "users/:user_id/dm_permission", to: "conversations#permission"
+      post "messages/:id/report", to: "conversations#report"
+      get  "messages/:id/context", to: "conversations#context"
       resources :reports, only: %i[index create] do
         member do
           post :resolve

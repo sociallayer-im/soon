@@ -1,6 +1,6 @@
 class Api::V1::BlocksController < Api::BaseController
   def index
-    render_collection current_user.blocks.order(created_at: :desc), blueprint: BlockBlueprint
+    render_collection current_user.blocks.includes(:target_user).order(created_at: :desc), blueprint: BlockBlueprint
   end
 
   def create

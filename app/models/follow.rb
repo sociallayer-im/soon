@@ -12,7 +12,14 @@ class Follow < ApplicationRecord
 
   scope :active, -> { where(status: "active") }
 
+  # Following someone accepts their pending direct-message request.
+  after_save :accept_message_requests, if: -> { target_type == "User" && status == "active" }
+
   private
+
+  def accept_message_requests
+    DirectMessaging.accept_requests_on_follow(user, target_id)
+  end
 
   def target_exists
     return if target_id.blank?

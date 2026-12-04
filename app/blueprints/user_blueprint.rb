@@ -54,6 +54,8 @@ class UserBlueprint < Blueprinter::Base
     # else identifying it, so the settings screen needs it, and no other view
     # may.
     fields :email, :phone, :permissions, :admin
+    # Direct-message settings (design/DIRECT_MESSAGES.md).
+    fields :dm_policy, :dm_email
     field :locale do |user|
       user.data["locale"]
     end

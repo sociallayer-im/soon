@@ -55,6 +55,8 @@ class UserMerger
       dedupe_and_repoint(:participants, :event_id)
       dedupe_and_repoint(:track_roles, :track_id)
       dedupe_and_repoint(:form_submissions, :form_id)
+      dedupe_and_repoint(:social_profiles, :group_id)
+      merge_conversations
 
       REPOINT_OWNER_ID.each { |table| repoint(table, "owner_id") }
       repoint("stripe_settings", "user_id")
@@ -130,6 +132,37 @@ class UserMerger
         r.update!(item_id: @into.id)
       end
     end
+  end
+
+  # Direct messages. Each conversation is keyed by its (sorted) pair of
+  # people, so `from`'s conversations are re-keyed to `into`; where `into`
+  # already talks to the same person, the two threads become one. A thread
+  # between `from` and `into` themselves has no other side and goes.
+  def merge_conversations
+    ConversationMember.where(user_id: @from.id).includes(:conversation).find_each do |member|
+      conversation = member.conversation
+      other_id = conversation.other_user_id(@from)
+
+      if other_id == @into.id
+        conversation.destroy!
+        next
+      end
+
+      low, high = Conversation.pair_ids(@into.id, other_id)
+      existing = Conversation.find_by(user_low_id: low, user_high_id: high)
+      if existing
+        conversation.messages.update_all(conversation_id: existing.id)
+        latest = [ existing.last_message_at, conversation.last_message_at ].compact.max
+        existing.update_columns(last_message_at: latest, updated_at: Time.current)
+        conversation.members.delete_all
+        conversation.delete
+      else
+        conversation.update_columns(user_low_id: low, user_high_id: high)
+        member.update_columns(user_id: @into.id)
+      end
+    end
+    Message.where(sender_id: @from.id).update_all(sender_id: @into.id)
+    Conversation.where(created_by_id: @from.id).update_all(created_by_id: @into.id)
   end
 
   def dedupe_and_repoint(table, scope_column)
