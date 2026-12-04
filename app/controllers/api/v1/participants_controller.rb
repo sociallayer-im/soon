@@ -31,9 +31,13 @@ class Api::V1::ParticipantsController < Api::BaseController
     return render_error("Forbidden", status: :forbidden) if include_email && !roster_manager
 
     status = params[:status].presence
-    scope = if status
+    scope = if status == "attending" && !roster_manager
+      # The Surf mini program asks for status=attending to draw the public
+      # attendee avatars — the same people the unfiltered roster shows.
+      @event.participants.confirmed_public
+    elsif status
       return render_error("Forbidden", status: :forbidden) unless roster_manager
-      unless %w[pending declined maybe waitlisted].include?(status)
+      unless %w[attending awaiting_payment pending declined maybe waitlisted].include?(status)
         return render_error("unknown participant status")
       end
       matches = @event.participants.where(status: status)
@@ -44,15 +48,18 @@ class Api::V1::ParticipantsController < Api::BaseController
     opts = {}
     opts[:view] = :with_message if roster_manager
     opts[:view] = :roster_export if include_email
+    opts.merge!(manager_review_options(scope)) if roster_manager
     render_collection scope.includes(:user), blueprint: ParticipantBlueprint, **opts
   end
 
   # GET /api/v1/registrations — the signed-in user's registrations.
   def mine
+    return team_registrations if ActiveModel::Type::Boolean.new.cast(params[:team])
+
     registrations = current_user.participants.where.not(status: "cancelled")
     events = Event.where(id: registrations.select(:event_id)).with_track_access(current_user)
     scope = registrations.where(event_id: events.select(:id))
-                         .includes(event: [ :group, :place, :venue, :owner, :track, { tickets: :payment_methods } ])
+                         .includes(event: [ :group, :place, :venue, :owner, :track, :event_roles, { tickets: :payment_methods } ])
                          .order(Arel.sql("registered_at DESC NULLS LAST"), id: :desc)
     limit = params.fetch(:limit, PAGY_DEFAULT_LIMIT).to_i
     limit = PAGY_DEFAULT_LIMIT if limit <= 0
@@ -63,7 +70,7 @@ class Api::V1::ParticipantsController < Api::BaseController
 
   # GET /api/v1/registrations/:id
   def registration
-    participant = current_user.participants.includes(event: [ :group, :place, :venue, :owner, :track, { tickets: :payment_methods } ]).find(params[:id])
+    participant = current_user.participants.includes(event: [ :group, :place, :venue, :owner, :track, :event_roles, { tickets: :payment_methods } ]).find(params[:id])
     return render_not_found unless EventPolicy.new(current_user, participant.event).private_track_access?
 
     render json: registration_payload(participant, detail: true)
@@ -283,7 +290,7 @@ class Api::V1::ParticipantsController < Api::BaseController
       previous_status = participant.status
       if participant.user_id == current_user.id
         if (error = ticket_withdrawal_error(orders, confirmed: participant.seated?))
-          return render_error(error)
+          return render_withdrawal_error(error)
         end
       end
 
@@ -399,24 +406,134 @@ class Api::V1::ParticipantsController < Api::BaseController
   # POST /api/v1/events/:event_id/participants/check_in
   #
   # Manager scans an attendee at the door: stamps checked_in_at on their
-  # participant record. Idempotent — re-checking-in just re-stamps.
+  # participant record. Idempotent — re-checking-in by user re-stamps; a
+  # rescanned pass keeps the first time.
   # Deliberately NOT registered_at, which is the RSVP timestamp: sharing one
   # column made every registrant look checked in.
   def check_in
     authorize @event, :update?
     # A waitlisted participant has not been assigned a seat.
-    participant = @event.participants.active.where.not(status: "waitlisted").find_by(user_id: params[:user_id])
+    seated = @event.participants.active.where.not(status: "waitlisted")
+    if params[:token].present?
+      # A pass scanned at the door (GET ticket_pass). It names the participant
+      # row and its registration time, so a pass from an earlier, withdrawn
+      # registration stops working once they register again.
+      data = Rails.application.message_verifier(TICKET_PASS_VERIFIER).verified(params[:token], purpose: "check_in")
+      return render_error("无效或已过期的票券") unless data.is_a?(Hash) && data["event_id"] == @event.id
+      return check_in_team!(data["team_user_id"]) if data["team_user_id"]
+
+      participant = seated.find_by(id: data["participant_id"], registered_at: data["registered_at"])
+      return render_error("报名未审核通过或已取消") unless participant
+    else
+      participant = seated.find_by(user_id: params[:user_id])
+      return check_in_team!(params[:user_id]) if !participant && team_member?(params[:user_id])
+    end
     return render_error("user is not a participant of this event") unless participant
+
+    # Only a confirmed registration gets in: approved (not pending, declined
+    # or "maybe") and paid, or free.
+    participant.refresh_payment_status!
+    return render_error("registration is not confirmed") unless participant.status == "attending"
+    return render_error("ticket is unpaid or no longer valid") unless participant.confirmed_public?
 
     unless EventPolicy.new(participant.user, @event).private_track_access?
       return render_error("the participant needs a group pass valid for this private track")
     end
 
-    participant.update!(checked_in_at: Time.current)
+    # A pass scanned twice at the door keeps the first entry time.
+    participant.update!(checked_in_at: Time.current) unless params[:token].present? && participant.checked_in_at
     render json: ParticipantBlueprint.render(participant)
   end
 
+  TICKET_PASS_VERIFIER = "event-ticket".freeze
+  TICKET_PASS_TTL = 15.minutes
+
+  # GET /api/v1/events/:event_id/participants/ticket_pass
+  #
+  # The holder's short-lived, event-bound entry pass (the Surf mini program
+  # renders it as a QR code; check_in redeems it). Only a confirmed public
+  # attendee — seated and paid, or free — gets a token; anyone else gets
+  # their registration and orders back with token: nil.
+  def ticket_pass
+    participant = @event.participants.active.find_by(user: current_user)
+    if !participant&.confirmed_public? && team_member?(current_user.id)
+      token = Rails.application.message_verifier(TICKET_PASS_VERIFIER).generate(
+        { "event_id" => @event.id, "team_user_id" => current_user.id }, purpose: "check_in", expires_in: TICKET_PASS_TTL)
+      stamp = EventTeamCheckIn.find_by(event: @event, user: current_user)&.checked_in_at
+      return render json: { participant: { status: "attending", checked_in_at: stamp, user: UserBlueprint.render_as_hash(current_user) },
+                            token: token, expires_in: TICKET_PASS_TTL.to_i, tickets: [], team: true }
+    end
+    return render_not_found unless participant
+
+    participant.refresh_payment_status!
+    eligible = participant.confirmed_public? && EventPolicy.new(current_user, @event).private_track_access?
+    token = if eligible
+      Rails.application.message_verifier(TICKET_PASS_VERIFIER).generate(
+        { "event_id" => @event.id, "participant_id" => participant.id,
+          "registered_at" => participant.registered_at&.iso8601(6) },
+        purpose: "check_in", expires_in: TICKET_PASS_TTL)
+    end
+    render json: { participant: ParticipantBlueprint.render_as_hash(participant, own: true),
+                   token: token, expires_in: eligible ? TICKET_PASS_TTL.to_i : 0,
+                   tickets: TicketItemBlueprint.render_as_hash(participant.ticket_items.includes(:ticket, :user, :refunds, :refund_requests).order(:created_at), view: :buyer_detail, viewer: current_user) }
+  end
+
   private
+
+  # Co-hosts, speakers and other event-team members are admitted on their
+  # role, not a ticket (EventTeamCheckIn), once the event is live.
+  def team_member?(user_id)
+    user = User.find_by(id: user_id)
+    user.present? && @event.status.in?(%w[published closed]) && Event.team_for(user).exists?(id: @event.id)
+  end
+
+  def check_in_team!(user_id)
+    return render_error("活动角色已移除或活动不可入场") unless team_member?(user_id)
+
+    check_in = EventTeamCheckIn.create_or_find_by!(event: @event, user_id: user_id) do |record|
+      record.checked_in_at = Time.current
+    end
+    render json: { status: "attending", checked_in_at: check_in.checked_in_at, team: true,
+                   user: UserBlueprint.render_as_hash(User.find(user_id)) }
+  end
+
+  # GET /api/v1/registrations?team=true — events the user staffs (co-host,
+  # speaker, ...), for the mini program's team admission list.
+  def team_registrations
+    scope = Event.team_for(current_user).visible_to(current_user).where(status: %w[published closed])
+                 .includes(:group, :place, :venue, :owner, :track, :event_roles, { tickets: :payment_methods })
+                 .order(start_time: :desc, id: :desc)
+    render_collection scope, blueprint: EventBlueprint, event_team_ids: scope.pluck(:id).to_set, viewer_id: current_user.id
+  end
+
+  # Form answers and the orders behind each application, for the organizer
+  # reviewing it. Only for the rows on this page.
+  def manager_review_options(scope)
+    # The same window render_collection is about to page out.
+    limit = params.fetch(:limit, PAGY_DEFAULT_LIMIT).to_i
+    limit = [ limit <= 0 ? PAGY_DEFAULT_LIMIT : limit, PAGY_MAX_LIMIT ].min
+    page = [ params.fetch(:page, 1).to_i, 1 ].max
+    user_ids = scope.limit(limit).offset((page - 1) * limit).pluck(:user_id)
+    answers = {}
+    if @event.form_id
+      FormSubmission.where(form_id: @event.form_id, user_id: user_ids).includes(form_answers: :form_field).each do |submission|
+        answers[submission.user_id] = submission.form_answers.reject { |a| a.form_field.for_admin }.map { |a| { label: a.form_field.label, value: a.value } }
+      end
+    end
+    review_tickets = {}
+    TicketItem.where(event_id: @event.id, user_id: user_ids).where.not(participant_id: nil).includes(:ticket).order(:created_at).each do |item|
+      (review_tickets[item.participant_id] ||= []) << { id: item.id, title: item.ticket.title, amount: item.amount.to_i, currency: item.currency, status: item.status }
+    end
+    { manager: true, application_answers: answers, review_tickets: review_tickets }
+  end
+
+  # The Surf mini program routes a paid attendee to its refund-application
+  # screen on this code; web requests keep main's message, which the web matches.
+  def render_withdrawal_error(error)
+    return render_error(error) unless error == "refund required before cancel"
+
+    render json: { error: mini_program_text(error), code: "PAID_REFUND_REQUIRED" }, status: :unprocessable_entity
+  end
 
   # True when the event's form has required questions this user never
   # submitted answers to.
@@ -496,7 +613,7 @@ class Api::V1::ParticipantsController < Api::BaseController
       EventBlueprint.render_as_hash(event)
     end
     payload = {
-      "participant" => ParticipantBlueprint.render_as_hash(participant, view: :with_message),
+      "participant" => ParticipantBlueprint.render_as_hash(participant, view: :with_message, own: true),
       "event" => rendered
     }
     if detail

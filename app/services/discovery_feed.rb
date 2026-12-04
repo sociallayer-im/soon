@@ -3,7 +3,9 @@
 class DiscoveryFeed
   POOL = 120
   GROUP_POOL = 40
-  EVENT_ASSOCIATIONS = %i[group place venue owner track event_roles].freeze
+  # tickets/payment_methods: the cards' ticket_price / has_non_wechat_price
+  # fields walk them for every event.
+  EVENT_ASSOCIATIONS = [:group, :place, :venue, :owner, :track, :event_roles, { tickets: :payment_methods }].freeze
   class InvalidCursor < StandardError; end
 
   def initialize(user:, city: "上海")
@@ -221,7 +223,7 @@ class DiscoveryFeed
     attending = window.where(id: valid).order(:start_time, :id).limit(6).pluck(:id)
     records = event_records(window.where(id: (mine + guest + attending).uniq).order(:start_time, :id).limit(6))
     team = Event.team_for(@user).where(id: records.map(&:id)).pluck(:id).to_set
-    JSON.parse(EventBlueprint.render(records, viewer_id: @user.id, attending_ids: records.map(&:id).to_set, event_team_ids: team))
+    JSON.parse(EventBlueprint.render(records, viewer_id: @user.id, attending_ids: attending.to_set & records.map(&:id).to_set, event_team_ids: team))
   end
 
   def joined_groups

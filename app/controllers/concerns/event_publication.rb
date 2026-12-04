@@ -11,11 +11,13 @@ module EventPublication
     return if GroupPolicy.new(current_user, event.group).manage?
 
     # Edits to a pending submission must leave the approval decision to a manager.
+    # Anything not currently published (draft, archived, closed, cancelled)
+    # goes back through review before it is public again.
     previous_status = event.status_in_database
     if event.persisted? && previous_status == "pending"
       event.status = previous_status
     elsif event.group&.require_event_approval &&
-        (event.new_record? || %w[draft archived].include?(previous_status)) && requested_status != "draft"
+        (event.new_record? || previous_status != "published") && requested_status != "draft"
       event.status = "pending"
     end
   end

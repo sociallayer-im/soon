@@ -250,7 +250,13 @@ class Api::V1::EventsController < Api::BaseController
     if params[:attendee_id].present?
       attendee = User.resolve!(params[:attendee_id])
       participant_status = params[:participant_status].presence || "attending"
-      scope = scope.where(id: Participant.where(user_id: attendee.id, status: participant_status).select(:event_id))
+      registrations = Participant.where(user_id: attendee.id, status: participant_status)
+      # Someone else's waitlist, pending or declined registrations are theirs
+      # alone; others see only confirmed (paid or free) attendance.
+      unless attendee.id == current_user&.id
+        registrations = participant_status == "attending" ? registrations.confirmed_public : Participant.none
+      end
+      scope = scope.where(id: registrations.select(:event_id))
     end
     if params[:co_host_id].present?
       co_host = User.resolve!(params[:co_host_id])

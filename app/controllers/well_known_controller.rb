@@ -20,7 +20,7 @@ class WellKnownController < Api::BaseController
       grant_types_supported: [ "authorization_code", "refresh_token" ],
       subject_types_supported: [ "public" ],
       id_token_signing_alg_values_supported: [ "RS256" ],
-      scopes_supported: OauthApplication::VALID_SCOPES,
+      scopes_supported: OauthApplication.grantable_scopes,
       claims_supported: %w[sub iss aud exp iat nonce preferred_username name picture email email_verified],
       token_endpoint_auth_methods_supported: %w[client_secret_basic client_secret_post none],
       code_challenge_methods_supported: [ "S256" ]

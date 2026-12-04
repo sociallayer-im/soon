@@ -1,5 +1,6 @@
 class Api::BaseController < ActionController::API
   include Pundit::Authorization
+  include MiniProgramErrorText
 
   prepend_around_action :with_surf_group_visibility
   before_action :authenticate!
@@ -275,7 +276,7 @@ class Api::BaseController < ActionController::API
   end
 
   def render_error(message, status: :unprocessable_entity)
-    render json: { error: message }, status: status
+    render json: { error: mini_program_text(message) }, status: status
   end
 
   def render_not_found

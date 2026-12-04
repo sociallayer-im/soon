@@ -236,6 +236,7 @@ Rails.application.routes.draw do
           end
           collection do
             post :check_in
+            get :ticket_pass
           end
         end
         resources :event_roles,  only: %i[index create update destroy]
@@ -437,6 +438,10 @@ Rails.application.routes.draw do
       post "tickets/checkout_session",        to: "tickets#checkout_session"
       post "tickets/:ticket_item_id/self_service_cancel", to: "tickets#self_service_cancel"
       post "tickets/:ticket_item_id/refund",  to: "tickets#refund"
+      # Surf mini program: an attendee asks the organizer for a refund, who
+      # approves it through tickets#refund (refund_request_id) or rejects it.
+      post "tickets/:ticket_item_id/refund_requests", to: "refund_requests#create"
+      post "refund_requests/:id/reject",              to: "refund_requests#reject"
       # Signed per-setting webhook receiver (provisioned by StripeGateway).
       post "webhooks/stripe/:stripe_setting_id", to: "stripe_webhooks#create"
       post "tickets/wechat_prepay",           to: "tickets#wechat_prepay"

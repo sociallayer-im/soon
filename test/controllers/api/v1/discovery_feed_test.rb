@@ -73,7 +73,11 @@ class Api::V1::DiscoveryFeedTest < ActionDispatch::IntegrationTest
     get "/api/v1/discovery/home", headers: auth_headers(@viewer)
     assert_response :success
     assert_equal [attending.id, guest.id].sort, json_response["upcoming"].map { |e| e["id"] }.sort
-    assert json_response["upcoming"].all? { |e| e["is_attending"] }
+    # A role is not a registration: the guest event is the viewer's as team.
+    rows = json_response["upcoming"].index_by { |e| e["id"] }
+    assert rows[attending.id]["is_attending"]
+    assert_not rows[guest.id]["is_attending"]
+    assert rows[guest.id]["is_event_team"]
   end
 
   test "community embeds post excerpts and linked activity in batches without private data" do

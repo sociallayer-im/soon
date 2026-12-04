@@ -41,7 +41,30 @@ class Api::V1::TicketsController < Api::BaseController
     return if stripe_setting_rejected?(@event)
     return if wechat_organizer_rejected?(@event)
 
-    if @event.with_lock { @ticket.reload.update(ticket_params) }
+    attrs = ticket_params.to_h
+    # total_quantity (Surf mini program) is the whole allocation, sold and
+    # reserved units included; quantity stores only what is left to sell.
+    total_supplied = params.require(:ticket).key?(:total_quantity)
+    return render_error("quantity and total_quantity cannot be changed together") if total_supplied && attrs.key?("quantity")
+
+    saved = @event.with_lock do
+      @ticket.reload.lock!
+      if total_supplied
+        raw = params.require(:ticket)[:total_quantity]
+        if raw.nil? || raw == ""
+          attrs["quantity"] = nil
+        else
+          return render_error("total_quantity must be a non-negative integer") unless raw.to_s.match?(/\A\d+\z/)
+
+          occupied = @ticket.ticket_items.where(inventory_reserved: true, released_at: nil).count
+          return render_error("total_quantity cannot be below reserved or sold tickets (#{occupied})") if raw.to_i < occupied
+
+          attrs["quantity"] = raw.to_i - occupied
+        end
+      end
+      @ticket.update(attrs)
+    end
+    if saved
       render json: TicketBlueprint.render(@ticket, view: :extended)
     else
       render_error(@ticket.errors.full_messages.join(", "))
@@ -512,7 +535,16 @@ class Api::V1::TicketsController < Api::BaseController
         return render_error("a refund for this order is already in progress")
       end
       remaining = ticket_item.amount.to_i - refunds.where(status: %w[pending succeeded]).sum(:amount)
-      amount = !self_service && params[:amount].present? ? params[:amount].to_i : remaining
+      # Approving an attendee's refund application (Surf mini program) refunds
+      # whatever is left, whatever amount the client sent.
+      application = nil
+      if !self_service && params[:refund_request_id].present?
+        application = ticket_item.refund_requests.find_by(id: params[:refund_request_id])
+        unless application&.status == "requested"
+          return render_error("该退款申请已处理，请刷新订单")
+        end
+      end
+      amount = !self_service && !application && params[:amount].present? ? params[:amount].to_i : remaining
       return render_error("invalid refund amount") unless amount.positive? && amount <= remaining
 
       refund = refunds.create!(
@@ -520,6 +552,9 @@ class Api::V1::TicketsController < Api::BaseController
         currency: ticket_item.currency || (ticket_item.payment_provider == "wechat" ? "cny" : "usd"),
         full_refund: amount == remaining, reason: self_service ? nil : params[:reason].presence
       )
+      # A full refund answers the attendee's open application either way.
+      application ||= ticket_item.refund_requests.where(status: %w[requested failed]).order(created_at: :desc).first if refund.full_refund
+      application&.update!(status: "processing", refund: refund, reviewed_at: Time.current, reviewed_by: current_user)
       ticket_item.record_activity!("refund_requested", source: "api", actor: current_user,
         reason: refund.reason, refund_id: refund.id, amount: refund.amount,
         currency: refund.currency, full_refund: refund.full_refund,
@@ -782,7 +817,14 @@ class Api::V1::TicketsController < Api::BaseController
 
   # GET /api/v1/tickets/list?profile_handle=&event_id=
   def list
-    if params[:profile_handle].present?
+    # `mine` is the Surf mini program's way to ask for the caller's own
+    # orders: WeChat and phone sign-ups often have no username to pass as
+    # profile_handle.
+    mine = ActiveModel::Type::Boolean.new.cast(params[:mine])
+    if mine
+      user = current_user
+      items = TicketItem.where(user_id: user.id, event_id: params[:event_id])
+    elsif params[:profile_handle].present?
       user = User.find_by(name: params[:profile_handle])
       return render_error("user not found") unless user
       return render_error("not authorized", status: :forbidden) unless user.id == current_user.id || event_manager?(params[:event_id])
@@ -795,25 +837,35 @@ class Api::V1::TicketsController < Api::BaseController
     end
     items = items.where(status: params[:status]) if params[:status].present?
 
-    if params[:profile_handle].present? && user.id == current_user.id
-      manager = event_manager?(params[:event_id])
-      view = manager ? :order_detail : :with_profile
-      own_items = items.includes(:user, :participant, :refunds, event: :group)
-      own_items = own_items.includes(:ticket, refunds: :requested_by, ticketing_activities: :actor) if manager
-      rows = own_items.order(created_at: :desc).map do |item|
-        TicketItemBlueprint.render_as_hash(item, view: view).merge(
+    manager = event_manager?(params[:event_id])
+    # include_refunds: the mini program's buyer screen shows refunds and the
+    # refund-application state of each order.
+    buyer_detail = ActiveModel::Type::Boolean.new.cast(params[:include_refunds])
+    paged = params[:page].present? || params[:limit].present?
+
+    if (mine || params[:profile_handle].present?) && user.id == current_user.id
+      view = manager ? :order_detail : (buyer_detail ? :buyer_detail : :with_profile)
+      own_items = items.includes(:user, :participant, :refunds, :refund_requests, event: :group)
+      own_items = own_items.includes(:ticket, refunds: :requested_by, ticketing_activities: :actor) if manager || buyer_detail
+      own_items = own_items.order(created_at: :desc, id: :desc)
+      row = ->(item) {
+        TicketItemBlueprint.render_as_hash(item, view: view, viewer: current_user).merge(
           self_service_cancellation: self_service_cancellation(item)
         )
-      end
-      return render json: rows
+      }
+      return render json: own_items.map(&row) unless paged
+
+      pagy = Pagy::Offset.new(count: own_items.count(:all), page: params.fetch(:page, 1).to_i,
+        limit: [ [ params.fetch(:limit, PAGY_DEFAULT_LIMIT).to_i, 1 ].max, PAGY_MAX_LIMIT ].min)
+      return render json: { data: pagy.records(own_items).map(&row), meta: pagy_metadata(pagy) }
     end
 
-    if event_manager?(params[:event_id])
-      return render json: TicketItemBlueprint.render(
-        items.includes(:user, :ticket, refunds: :requested_by, ticketing_activities: :actor)
-             .order(created_at: :desc),
-        view: :order_detail
-      )
+    if manager
+      scope = items.includes(:user, :ticket, :event, :refund_requests, refunds: :requested_by, ticketing_activities: :actor)
+                   .order(created_at: :desc, id: :desc)
+      return render_collection(scope, blueprint: TicketItemBlueprint, view: :order_detail, viewer: current_user) if paged
+
+      return render json: TicketItemBlueprint.render(scope, view: :order_detail, viewer: current_user)
     end
 
     render json: TicketItemBlueprint.render(items.includes(:user), view: :with_profile)
@@ -1165,7 +1217,7 @@ class Api::V1::TicketsController < Api::BaseController
     ids = Array(ticket_params[:payment_methods_attributes]).filter_map { |pm| pm[:stripe_setting_id].presence }
     return false if ids.empty?
 
-    owned = StripeSetting.where(id: ids.uniq, user_id: event.owner_id).pluck(:id)
+    owned = EventPolicy.new(current_user, event).selectable_stripe_settings.where(id: ids.uniq).pluck(:id)
     if (ids.uniq - owned).any?
       render_error("stripe key must belong to the event owner")
       return true

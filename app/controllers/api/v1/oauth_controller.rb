@@ -473,7 +473,7 @@ class Api::V1::OauthController < Api::BaseController
 
     scopes = requested_scopes
     raise OauthError.new("invalid_scope", "scope is required") if scopes.empty?
-    unknown = scopes - OauthApplication::VALID_SCOPES
+    unknown = scopes - OauthApplication.grantable_scopes
     raise OauthError.new("invalid_scope", "Unknown scopes: #{unknown.join(', ')}") if unknown.any?
     raise OauthError.new("invalid_scope", "Scopes not allowed for this client") unless app.scopes_allowed?(scopes)
 

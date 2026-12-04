@@ -107,7 +107,7 @@ class StripeGateway
         # our provider_ref write is lost (PAYMENTS_PLAN §2.4).
         metadata: { ticket_item_id: ticket_item.id },
         payment_intent_data: { metadata: { ticket_item_id: ticket_item.id } },
-        expires_at: (ticket_item.participant&.payment_due_at || SESSION_TTL.from_now).to_i,
+        expires_at: SESSION_TTL.from_now.to_i,
         success_url: "#{return_url}?payment=success&ticket_item=#{ticket_item.id}",
         cancel_url: "#{return_url}?payment=cancelled&ticket_item=#{ticket_item.id}"
       },
