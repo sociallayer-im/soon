@@ -160,7 +160,7 @@ class Withdrawal < ApplicationRecord
       refunded_amount: total[:refunded],
       refunding_amount: total[:refunding],
       fee_amount: total[:service_fee],
-      fee_percent: 100 - NET_NUM * 100 / NET_DEN,
+      fee_percent: Ticketing::RefundTerms.fee_percent,
       refund_fee_amount: total[:refund_fees],
       refund_fee_mode: group.wechat_refund_fee_mode,
       # Paid for events that have not ended yet (or passes bought in the last

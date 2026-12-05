@@ -212,8 +212,7 @@ class TicketItem < ApplicationRecord
         end
         record_activity!("payment_received_after_event_cancellation", source: source, actor: actor,
           previous_status: previous, transaction_id: txhash)
-        Activity.create!(item: event, initiator: actor || user || event.owner, receiver: event.owner,
-          action: "event/late_payment_requires_refund", payload: { ticket_item_id: id, event_id: event_id })
+        notify_owner_of_late_payment(actor)
         return
       end
 
@@ -286,6 +285,12 @@ class TicketItem < ApplicationRecord
     settle_participant!(holder) { event.promote_waitlist!(initiator: actor || event.owner) }
     ticketing_activities.create!(action: "payment_received_without_private_track_access",
       source: source, actor: actor, metadata: { previous_status: previous, transaction_id: txhash })
+    notify_owner_of_late_payment(actor)
+  end
+
+  # Money arrived for an order that can no longer be honoured; the organizer
+  # has to refund it by hand.
+  def notify_owner_of_late_payment(actor)
     Activity.create!(item: event, initiator: actor || user || event.owner, receiver: event.owner,
       action: "event/late_payment_requires_refund", payload: { ticket_item_id: id, event_id: event_id })
   end
