@@ -38,10 +38,4 @@ class Api::V1::AdminRefundFeesController < Api::BaseController
     Rails.logger.info("[refund_fee] group #{group.id}: #{previous} -> #{params[:mode]} by user #{current_user.id}")
     render json: GroupBlueprint.render_as_hash(group, view: :refund_fee)
   end
-
-  private
-
-  def require_platform_admin!
-    render json: { error: "Forbidden" }, status: :forbidden unless current_user&.platform_admin?
-  end
 end

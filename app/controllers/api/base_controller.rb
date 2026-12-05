@@ -104,6 +104,12 @@ class Api::BaseController < ActionController::API
     render_not_found unless wechat_pay_enabled?
   end
 
+  # users.admin is settable in the database only; admin-only controllers gate
+  # every action on it.
+  def require_platform_admin!
+    render json: { error: "Forbidden" }, status: :forbidden unless current_user&.platform_admin?
+  end
+
   def authenticate!
     payload = JwtService.decode(bearer_token)
     @current_user = user_from_payload(payload) or raise ActiveRecord::RecordNotFound
