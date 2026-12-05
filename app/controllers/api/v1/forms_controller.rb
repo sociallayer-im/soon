@@ -58,9 +58,8 @@ class Api::V1::FormsController < Api::BaseController
   def get_submission
     return render_not_found unless @event.form
 
-    is_manager = @event.owner_id == current_user.id || group_admin_of?(@event.group)
     is_own = params[:user_id].to_s == current_user.id.to_s
-    return render_error("not authorized", status: :forbidden) unless is_manager || is_own
+    return render_error("not authorized", status: :forbidden) unless is_own || form_manager?
 
     submission = @event.form.form_submissions.includes(:form_answers).find_by(user_id: params[:user_id])
     render json: submission ? FormSubmissionBlueprint.render(submission) : { submission: nil }
@@ -70,8 +69,7 @@ class Api::V1::FormsController < Api::BaseController
   def list_submissions
     return render_not_found unless @event.form
 
-    is_manager = @event.owner_id == current_user.id || group_admin_of?(@event.group)
-    return render_error("not authorized", status: :forbidden) unless is_manager
+    return render_error("not authorized", status: :forbidden) unless form_manager?
 
     submissions = @event.form.form_submissions.includes(:form_answers)
     render json: FormSubmissionBlueprint.render(submissions)
@@ -146,7 +144,9 @@ class Api::V1::FormsController < Api::BaseController
     @event = Event.find(params[:event_id])
   end
 
-  def group_admin_of?(group)
-    current_user.memberships.exists?(group: group, role: %w[manager owner])
+  # The event owner or a manager of its group.
+  def form_manager?
+    @event.owner_id == current_user.id ||
+      current_user.memberships.exists?(group: @event.group, role: %w[manager owner])
   end
 end
