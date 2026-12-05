@@ -113,7 +113,7 @@ class Api::V1::Mini706Test < ActionDispatch::IntegrationTest
     ticket = create_ticket(event: event)
     setting = create_wechat_pay_setting
     create_payment_method(item: ticket, chain: "wechat", kind: "fiat", price: 2000, currency: "cny", wechat_pay_setting_id: setting.id)
-    create_payment_method(item: ticket, chain: "base", kind: "crypto", price: 1, chains: [ "base" ], token_address: "0x1", receiver_address: "0x2")
+    create_payment_method(item: ticket, chain: "base", kind: "crypto", price: 1, chains: [ "base" ], token_address: "0x1", receiver_address: "0x#{"22" * 20}")
 
     get "/api/v1/events", params: { city: "shanghai", group_id: group.id }
     assert_response :success

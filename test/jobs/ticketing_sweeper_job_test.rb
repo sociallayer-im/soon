@@ -208,4 +208,67 @@ class TicketingSweeperJobTest < ActiveSupport::TestCase
     TicketingSweeperJob.perform_now
     assert_equal "pending", item.reload.status
   end
+
+  # ------------------------------------------------- crypto with a reported tx
+
+  def create_stale_crypto_order(**attrs)
+    method = create_payment_method(item: @ticket, chain: "base", chains: [ "base" ], kind: "crypto", price: 1000)
+    TicketItem.create!({ ticket: @ticket, event: @event, user: @buyer, ticket_type: "event",
+      status: "pending", amount: 1000, payment_provider: "evm", chain: "base", payment_method: method,
+      provider_ref: "0x#{'a' * 64}", reserved_until: 5.minutes.ago }.merge(attrs))
+  end
+
+  def verifier_says(success:, error: nil, known: true, &block)
+    EvmPaymentVerifier.stub(:verify, EvmPaymentVerifier::Result.new(success: success, error: error)) do
+      EvmPaymentVerifier.stub(:known_transaction?, known, &block)
+    end
+  end
+
+  test "a crypto order whose reported transaction verifies is confirmed, not expired" do
+    item = create_stale_crypto_order
+    verifier_says(success: true, error: nil) { TicketingSweeperJob.perform_now }
+
+    item.reload
+    assert_equal "succeeded", item.status
+    assert_equal "0x#{'a' * 64}", item.txhash
+    assert_nil item.provider_ref
+  end
+
+  test "a reported transaction still being mined keeps the order open" do
+    item = create_stale_crypto_order
+    verifier_says(success: false, error: EvmPaymentVerifier::NOT_FOUND, known: true) { TicketingSweeperJob.perform_now }
+
+    assert_equal "pending", item.reload.status
+    assert item.reserved_until > Time.current
+  end
+
+  test "a reported transaction the chain has never seen does not hold the seat" do
+    item = create_stale_crypto_order
+    verifier_says(success: false, error: EvmPaymentVerifier::NOT_FOUND, known: false) { TicketingSweeperJob.perform_now }
+    assert_equal "timeout", item.reload.status
+  end
+
+  test "an unmined transaction holds the seat for two hours at most" do
+    item = create_stale_crypto_order(created_at: 3.hours.ago)
+    verifier_says(success: false, error: EvmPaymentVerifier::NOT_FOUND, known: true) { TicketingSweeperJob.perform_now }
+    assert_equal "timeout", item.reload.status
+  end
+
+  test "a transaction that does not pay this order expires it" do
+    item = create_stale_crypto_order
+    verifier_says(success: false, error: "no matching payment log found in tx x") { TicketingSweeperJob.perform_now }
+    assert_equal "timeout", item.reload.status
+  end
+
+  test "event cancellation waits on a crypto payment in flight and closes one with nothing reported" do
+    in_flight = create_stale_crypto_order(reserved_until: 20.minutes.from_now)
+    idle = TicketItem.create!(ticket: @ticket, event: @event, user: create_user, ticket_type: "event",
+      status: "pending", amount: 1000, payment_provider: "evm", chain: "base", reserved_until: 20.minutes.from_now)
+    @event.cancel_by!(@owner)
+
+    verifier_says(success: false, error: EvmPaymentVerifier::NOT_FOUND, known: true) { TicketingSweeperJob.perform_now }
+    assert_equal "pending", in_flight.reload.status
+    assert_equal "cancelled", idle.reload.status
+    assert_equal "cancelling", @event.reload.status
+  end
 end

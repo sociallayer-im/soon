@@ -30,6 +30,9 @@ require "eth"
 class EvmPaymentVerifier
   Result = Struct.new(:success, :error, keyword_init: true)
 
+  # The receipt does not exist yet: the transaction is unmined, or unknown.
+  NOT_FOUND = "transaction not found".freeze
+
   CHAIN_RPC = begin
     key = ENV["ALCHEMY_API_KEY"]
     {
@@ -43,6 +46,21 @@ class EvmPaymentVerifier
       "arb"      => "https://arb-mainnet.g.alchemy.com/v2/#{key}",
     }
   end.freeze
+
+  # The PayHub contract on each chain — the only emitter whose
+  # PaymentTrasnfered log counts. All six fields of that event are
+  # non-indexed data, so without this check any contract could emit a
+  # byte-identical log for a few cents of gas and have an unpaid order marked
+  # paid. Same addresses as seastar-app's src/utils/payment_setting.ts.
+  PAYHUB_ADDRESSES = {
+    "ethereum" => "0xa17DA9562a4331669Fd2FBb9c607c409Ae190957",
+    "optimism" => "0xA73405D59e136f574a2FD690079B240f6fbff0a8",
+    "arbitrum" => "0xA73405D59e136f574a2FD690079B240f6fbff0a8",
+    "polygon"  => "0xA73405D59e136f574a2FD690079B240f6fbff0a8",
+    "base"     => "0xA73405D59e136f574a2FD690079B240f6fbff0a8",
+    "op"       => "0xA73405D59e136f574a2FD690079B240f6fbff0a8",
+    "arb"      => "0xA73405D59e136f574a2FD690079B240f6fbff0a8",
+  }.transform_values(&:downcase).freeze
 
   # keccak256("PaymentTrasnfered(address,address,address,uint256,uint256,uint256)")
   # Note: "Trasnfered" is the spelling used in the deployed contract ABI.
@@ -58,21 +76,25 @@ class EvmPaymentVerifier
   LEGACY_FRONTEND_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ".freeze
 
   def self.verify(txhash:, chain:, token_address:, receiver_address:, amount:, product_id:, item_id:)
-    return Result.new(success: true, error: nil) if ENV["SKIP_TX_VERIFY"] == "true"
+    # A test/dev switch only: in production it would hand out paid tickets for
+    # any string posted as a txhash.
+    return Result.new(success: true, error: nil) if ENV["SKIP_TX_VERIFY"] == "true" && !Rails.env.production?
 
     rpc_url = CHAIN_RPC[chain.to_s]
-    return Result.new(success: false, error: "unsupported chain: #{chain}") unless rpc_url
+    payhub = PAYHUB_ADDRESSES[chain.to_s]
+    return Result.new(success: false, error: "unsupported chain: #{chain}") unless rpc_url && payhub
+    return Result.new(success: false, error: "no token address for #{chain}") if token_address.blank?
 
     client = build_client(rpc_url)
     raw    = client.eth_get_transaction_receipt(txhash)
     receipt = raw&.dig("result")
 
-    return Result.new(success: false, error: "transaction not found") unless receipt
+    return Result.new(success: false, error: NOT_FOUND) unless receipt
     return Result.new(success: false, error: "transaction reverted")  unless receipt["status"] == "0x1"
 
     logs = Array(receipt["logs"])
 
-    if match_payhub_log?(logs, token_address, receiver_address, amount, product_id, item_id)
+    if match_payhub_log?(logs, payhub, token_address, receiver_address, amount, product_id, item_id)
       return Result.new(success: true, error: nil)
     end
 
@@ -82,6 +104,19 @@ class EvmPaymentVerifier
     Result.new(success: false, error: "rpc error: #{e.message}")
   end
 
+  # Whether the node knows the transaction at all (mined or still in the
+  # mempool). Lets the sweeper tell "not mined yet" from "never existed"
+  # before expiring an order a buyer has already sent money for.
+  def self.known_transaction?(txhash:, chain:)
+    rpc_url = CHAIN_RPC[chain.to_s]
+    return false unless rpc_url
+
+    !build_client(rpc_url).eth_get_transaction_by_hash(txhash)&.dig("result").nil?
+  rescue => e
+    Rails.logger.error("[EvmPaymentVerifier] #{e.class}: #{e.message}")
+    nil
+  end
+
   # ── private ──────────────────────────────────────────────────────────────
 
   def self.build_client(rpc_url)
@@ -89,8 +124,9 @@ class EvmPaymentVerifier
   end
   private_class_method :build_client
 
-  def self.match_payhub_log?(logs, token_address, receiver_address, amount, product_id, item_id)
+  def self.match_payhub_log?(logs, payhub, token_address, receiver_address, amount, product_id, item_id)
     logs.any? do |log|
+      next unless log["address"].to_s.downcase == payhub
       next unless log["topics"]&.first&.downcase == PAYHUB_TOPIC.downcase
 
       decoded = decode_payhub_data(log["data"])

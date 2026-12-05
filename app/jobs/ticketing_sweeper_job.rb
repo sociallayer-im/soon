@@ -77,11 +77,23 @@ class TicketingSweeperJob < ApplicationJob
       end
     end
 
-    # Free-with-reservation edge cases and crypto orders share the same
-    # expiry; a crypto payment that lands later still verifies through
-    # verify_payment, which requires status pending — the buyer simply
-    # re-registers. Legacy pending rows with no reserved_until are skipped
-    # by the query and left alone.
+    # A crypto order whose transaction the buyer's browser reported is checked
+    # on chain first, like Stripe and WeChat are with their provider: expiring
+    # it while the transaction is still being mined left the organizer holding
+    # money for an order that no longer existed, and the payment (bound to this
+    # order's id) could never be claimed by a new one.
+    if item.payment_provider == "evm" && item.provider_ref.present?
+      case Ticketing::CryptoPaymentCheck.call(item)
+      when :paid then return
+      when :pending
+        item.update!(reserved_until: 10.minutes.from_now)
+        return
+      end
+    end
+
+    # Free-with-reservation edge cases and crypto orders with nothing in
+    # flight share the same expiry. Legacy pending rows with no reserved_until
+    # are skipped by the query and left alone.
     item.timeout
   end
 

@@ -36,6 +36,21 @@ class PaymentMethod < ApplicationRecord
   # (design/WECHAT_INTEGRATION.md §2.5).
   MIN_PRICE = { "stripe" => STRIPE_MIN_CENTS, "wechat" => 1 }.freeze
 
+  # The stablecoin contracts buyers pay with, per chain — the same table
+  # seastar-app's src/utils/payment_setting.ts offers organizers. The ticket
+  # form only ever sent a token NAME, so a method saved from it had no token
+  # address at all and could not be paid; the address is resolved from here.
+  # "op"/"arb" are legacy chain names still on old rows.
+  TOKEN_ADDRESSES = {
+    "ethereum" => { "USDT" => "0xdAC17F958D2ee523a2206206994597C13D831ec7", "USDC" => "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48" },
+    "polygon"  => { "USDT" => "0xc2132D05D31c914a87C6611C10748AEb04B58e8F", "USDC" => "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174" },
+    "optimism" => { "USDT" => "0x94b008aa00579c1307b0ef2c499ad98a8ce58e58", "USDC" => "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85" },
+    "arbitrum" => { "USDT" => "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9" },
+    "base"     => { "USDC" => "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" }
+  }.tap { |t| t["op"] = t["optimism"]; t["arb"] = t["arbitrum"] }.freeze
+
+  EVM_ADDRESS = /\A0x\h{40}\z/
+
   belongs_to :item, polymorphic: true, optional: true
   # Which of the event owner's Stripe keys this method charges to (nil for
   # crypto methods and for stripe methods created before stripe_settings).
@@ -63,12 +78,37 @@ class PaymentMethod < ApplicationRecord
   # organizer picking a key is the repair, not a regression.
   validate :stripe_method_has_a_key
   validate :wechat_method_has_a_setting
+  # Crypto checks the frontend used to be the only one making. Held to new
+  # methods and to the fields being changed, so a legacy row is not locked
+  # out of an unrelated edit.
+  validate :crypto_receiver_is_an_address, if: -> { crypto_method? && (new_record? || will_save_change_to_receiver_address?) }
+  validate :crypto_chains_are_payable,
+    if: -> { crypto_method? && (new_record? || will_save_change_to_chain? || will_save_change_to_chains? || will_save_change_to_token_name?) }
 
   enum :kind, { crypto: "crypto", fiat: "fiat", credit: "credit" }
 
+  # The token contract a buyer pays on `chain_name`. An explicit per-chain
+  # address wins; a single-chain method's own token_address next (legacy rows
+  # set it for their one chain); then the standard contract for token_name.
+  # A multi-chain method's token_address belongs to one chain only, so it is
+  # the last resort there rather than the first.
   def token_address_for_chain(chain_name)
-    chain_token_addresses&.dig(chain_name.to_s) || token_address
+    chain = chain_name.to_s
+    chain_token_addresses&.dig(chain).presence ||
+      (token_address.presence if effective_chains.size <= 1) ||
+      TOKEN_ADDRESSES.dig(chain, token_name.to_s.upcase) ||
+      token_address.presence
   end
+
+  # token_address_for_chain for every chain the method lists — what the buyer's
+  # wallet needs, sent so it never has to guess.
+  def resolved_chain_token_addresses
+    return chain_token_addresses unless crypto_method?
+
+    effective_chains.index_with { |c| token_address_for_chain(c) }.compact
+  end
+
+  def crypto_method? = !fiat? && kind != "credit"
 
   def effective_chains
     chains.present? ? chains : [chain].compact
@@ -85,6 +125,23 @@ class PaymentMethod < ApplicationRecord
   def fiat? = fiat_chain.present?
 
   private
+
+  def crypto_receiver_is_an_address
+    return if receiver_address.to_s.strip.match?(EVM_ADDRESS)
+
+    errors.add(:receiver_address, "must be a 0x wallet address")
+  end
+
+  def crypto_chains_are_payable
+    if effective_chains.empty?
+      errors.add(:chains, "must include at least one chain")
+      return
+    end
+    missing = effective_chains.reject { |c| token_address_for_chain(c).present? }
+    return if missing.empty?
+
+    errors.add(:token_name, "#{token_name.presence || '(none)'} is not available on #{missing.join(', ')}")
+  end
 
   # Fills the rail's only currency so callers never have to send it, while
   # still allowing an explicit value that #currency_matches_rail then checks.
@@ -146,7 +203,12 @@ class PaymentMethod < ApplicationRecord
 
   def price_meets_rail_minimum
     rail = fiat_chain
-    return unless rail
+    unless rail
+      # A crypto price of 0 sells the ticket for nothing while it is shown as
+      # paid; a free ticket is one with no payment method.
+      errors.add(:price, "must be greater than 0") if crypto_method? && price.to_i <= 0
+      return
+    end
     minimum = MIN_PRICE.fetch(rail)
     return if price.to_i >= minimum
 
