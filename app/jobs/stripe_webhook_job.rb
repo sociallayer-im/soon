@@ -58,7 +58,14 @@ class StripeWebhookJob < ApplicationJob
       find_item(record, object, by_intent: object["id"])&.record_activity!("payment_failed", source: "webhook")
     when "checkout.session.expired"
       item = find_item(record, object, by_session: object["id"])
-      item.timeout(source: "webhook") if item&.status == "pending"
+      # Only the order's CURRENT session may time it out. After one session
+      # expires the buyer can start another on the same order; a late or
+      # retried expiry for the old one then arrived here, timed the order out
+      # and released the seat — and the buyer, still on the new session, paid
+      # for a ticket they no longer had.
+      if item&.status == "pending" && (item.provider_ref.blank? || item.provider_ref == object["id"])
+        item.timeout(source: "webhook")
+      end
 
     when "charge.refunded"
       item = find_item(record, object, by_intent: object["payment_intent"])

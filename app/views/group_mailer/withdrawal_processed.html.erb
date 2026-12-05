@@ -1,0 +1,29 @@
+<h1 style="margin: 0 0 12px; font-size: 20px; color: #111827;"><%= @settled ? "Your withdrawal was settled" : "Your withdrawal was rejected" %></h1>
+<p style="margin: 0 0 16px; color: #4b5563;">
+  <% if @settled %>
+    The withdrawal from <strong><%= @group.display_name %></strong>'s WeChat Pay balance has been paid to the bank account below.
+  <% else %>
+    The withdrawal from <strong><%= @group.display_name %></strong>'s WeChat Pay balance was not paid. The amount is back in the group's balance and can be requested again.
+  <% end %>
+</p>
+
+<table role="presentation" cellpadding="0" cellspacing="0" style="width: 100%; margin: 0 0 16px;">
+  <tr>
+    <td style="padding: 6px 0; color: #6b7280;">Amount</td>
+    <td style="padding: 6px 0; color: #111827; text-align: right;"><%= format("%.2f", @withdrawal.amount / 100.0) %> <%= @withdrawal.currency.upcase %></td>
+  </tr>
+  <tr>
+    <td style="padding: 6px 0; color: #6b7280;">Bank account</td>
+    <td style="padding: 6px 0; color: #111827; text-align: right;"><%= @withdrawal.bank_name %> · …<%= @withdrawal.bank_account_number.to_s.last(4) %></td>
+  </tr>
+  <% if @withdrawal.note.present? %>
+  <tr>
+    <td style="padding: 6px 0; color: #6b7280;">Note</td>
+    <td style="padding: 6px 0; color: #111827; text-align: right;"><%= @withdrawal.note %></td>
+  </tr>
+  <% end %>
+</table>
+
+<p style="margin: 0; color: #6b7280; font-size: 13px;">
+  You're receiving this because you requested this withdrawal on <%= MailerHelper::BRAND_NAME %>.
+</p>

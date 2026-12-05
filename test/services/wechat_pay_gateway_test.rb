@@ -293,4 +293,21 @@ class WechatPayGatewayTest < ActiveSupport::TestCase
   ensure
     previous.each { |k, v| v.nil? ? ENV.delete(k) : ENV[k] = v }
   end
+
+  test "a refund is addressed by WeChat's transaction id, or by our order number when we never got one" do
+    refund = Refund.new(id: "rf_1", amount: 40)
+    sent = []
+    WechatPayGateway.stub :request, ->(_method, _path, setting:, body:) { sent << body; {} } do
+      @item.update_columns(txhash: "4200001")
+      WechatPayGateway.create_refund(@setting, @item, refund)
+      @item.update_columns(txhash: nil)
+      WechatPayGateway.create_refund(@setting, @item, refund)
+    end
+
+    assert_equal "4200001", sent[0][:transaction_id]
+    assert_not sent[0].key?(:out_trade_no)
+    assert_equal @item.id, sent[1][:out_trade_no]
+    assert_not sent[1].key?(:transaction_id), "WeChat rejects a request carrying both, or a blank transaction_id"
+    assert_equal({ refund: 40, total: 100, currency: "CNY" }, sent[1][:amount])
+  end
 end

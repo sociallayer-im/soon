@@ -19,18 +19,24 @@ class Api::V1::AdminWithdrawalsController < Api::BaseController
     unless %w[completed rejected].include?(params[:status])
       return render_error("status must be completed or rejected")
     end
-    unless @withdrawal.status == "pending"
-      return render_error("only a pending withdrawal can be settled or rejected")
+    # Locked: two operators settling the same request, or one settling while
+    # another rejects, must not both succeed — a rejected request hands the
+    # money back to the pool, and a settled one says it was already paid.
+    @withdrawal.with_lock do
+      unless @withdrawal.status == "pending"
+        return render_error("only a pending withdrawal can be settled or rejected")
+      end
+
+      attrs = { status: params[:status], processed_by: current_user, processed_at: Time.current }
+      attrs[:note] = params[:note] if params[:note].present?
+
+      unless @withdrawal.update(attrs)
+        return render_error(@withdrawal.errors.full_messages.join(", "))
+      end
     end
 
-    attrs = { status: params[:status], processed_by: current_user, processed_at: Time.current }
-    attrs[:note] = params[:note] if params[:note].present?
-
-    if @withdrawal.update(attrs)
-      render json: WithdrawalBlueprint.render_as_hash(@withdrawal, view: :admin)
-    else
-      render_error(@withdrawal.errors.full_messages.join(", "))
-    end
+    WithdrawalProcessedMailJob.perform_later(withdrawal_id: @withdrawal.id)
+    render json: WithdrawalBlueprint.render_as_hash(@withdrawal, view: :admin)
   end
 
   private

@@ -265,4 +265,14 @@ class StripeWebhookJobTest < ActiveSupport::TestCase
     assert_equal "refunded", lost.reload.status
     assert lost.released_at.present?, "a lost dispute releases the seat like a full refund"
   end
+
+  test "an expiry for a superseded session leaves the order and its newer session alone" do
+    item = create_order(provider_ref: "cs_second")
+    ev = record_event("checkout.session.expired",
+      { "id" => "cs_first", "metadata" => { "ticket_item_id" => item.id } })
+
+    StripeWebhookJob.perform_now(ev.id)
+    assert_equal "pending", item.reload.status, "the buyer is still paying on cs_second"
+    assert_equal 5, @ticket.reload.quantity
+  end
 end

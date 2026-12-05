@@ -95,4 +95,33 @@ class Api::V1::AdminWithdrawalsControllerTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_entity
     assert_equal "pending", @withdrawal.reload.status
   end
+
+  test "settling or rejecting tells the requester by email, when they have one" do
+    @owner.update_columns(email: "owner@example.com")
+    assert_enqueued_with(job: WithdrawalProcessedMailJob, args: [ { withdrawal_id: @withdrawal.id } ]) do
+      patch "/api/v1/admin/withdrawals/#{@withdrawal.id}", params: { status: "rejected", note: "wrong account" },
+        headers: auth_headers(@admin)
+    end
+    assert_response :success
+
+    assert_enqueued_emails 1 do
+      WithdrawalProcessedMailJob.perform_now(withdrawal_id: @withdrawal.id)
+    end
+    mail = GroupMailer.withdrawal_processed(withdrawal_id: @withdrawal.id, recipient: "owner@example.com")
+    assert_match "Withdrawal rejected", mail.subject
+    assert_match "96.00 CNY", mail.text_part.body.to_s
+    assert_match "wrong account", mail.text_part.body.to_s
+    assert_no_match(/1234\b.*1234/, mail.text_part.body.to_s)
+
+    @owner.update_columns(email: nil)
+    assert_no_enqueued_emails { WithdrawalProcessedMailJob.perform_now(withdrawal_id: @withdrawal.id) }
+  end
+
+  test "a refused update sends nothing" do
+    @withdrawal.update_columns(status: "completed")
+    assert_no_enqueued_jobs only: WithdrawalProcessedMailJob do
+      patch "/api/v1/admin/withdrawals/#{@withdrawal.id}", params: { status: "rejected" }, headers: auth_headers(@admin)
+    end
+    assert_response :unprocessable_entity
+  end
 end

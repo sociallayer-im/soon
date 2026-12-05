@@ -349,4 +349,34 @@ class Api::V1::TicketsWechatFlowTest < ActionDispatch::IntegrationTest
   ensure
     ENV.delete("NEXT_TOKEN")
   end
+
+  # ------------------------------------------------- verify_payment reference
+
+  test "verify_payment records WeChat's transaction id, never one the client sends" do
+    participant = create_participant(event: @event, user: @buyer, status: "attending")
+    item = create_order(reserved_until: 5.minutes.from_now, chain: "wechat", participant: participant)
+    paid = { "trade_state" => "SUCCESS", "transaction_id" => "4200777", "amount" => { "total" => 100 } }
+
+    WechatPayGateway.stub :query_order, paid do
+      post "/api/v1/tickets/verify_payment",
+        params: { ticket_item_id: item.id, txhash: "0xnot-a-wechat-id" }, headers: auth_headers(@buyer)
+    end
+    assert_response :success
+    assert_equal "succeeded", item.reload.status
+    assert_equal "4200777", item.txhash, "a refund is addressed to this id — it has to be WeChat's"
+  end
+
+  test "a wechat ticket sent as chains: [wechat] is held to the same organizer rule" do
+    member = create_user
+    create_membership(user: member, group: @group, role: "member")
+    @group.update!(can_publish_event: "everyone")
+    event = create_event(group: @group, owner: member)
+
+    post "/api/v1/events/#{event.id}/tickets", params: {
+      ticket: { title: "GA", ticket_type: "event", quantity: 10,
+        payment_methods_attributes: [ { chains: [ "wechat" ], kind: "fiat", price: 100 } ] }
+    }, headers: auth_headers(member)
+    assert_response :unprocessable_entity
+    assert_equal "only a group manager or owner may set up a WeChat-paid ticket", json_response["error"]
+  end
 end

@@ -351,7 +351,12 @@ class Api::V1::EventsController < Api::BaseController
   # may only name one of the owner's keys — same rule TicketsController
   # enforces on the standalone ticket endpoints.
   def nested_wechat_organizer_error(event, payment_methods)
-    return unless Array(payment_methods).any? { |pm| (pm["chain"] || pm[:chain]) == "wechat" }
+    # `chains` too: PaymentMethod#fiat_chain reads either, so a method sent as
+    # chains: ["wechat"] is a WeChat method that the chain-only test let past.
+    wechat = Array(payment_methods).any? { |pm|
+      (pm["chain"] || pm[:chain]) == "wechat" || Array(pm["chains"] || pm[:chains]).include?("wechat")
+    }
+    return unless wechat
 
     group_role = ->(user_id) { event.group.memberships.exists?(user_id: user_id, role: %w[manager owner]) }
     return "only a group manager or owner may set up a WeChat-paid ticket" unless group_role.call(current_user.id)

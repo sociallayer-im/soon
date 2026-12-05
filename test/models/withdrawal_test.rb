@@ -39,10 +39,17 @@ class WithdrawalTest < ActiveSupport::TestCase
     assert_equal 5_760, Withdrawal.available_balance(@group)
   end
 
-  test "a pending refund does not reduce the balance yet" do
+  # Was "does not reduce the balance yet". A pending refund has already been
+  # sent to WeChat and leaves the merchant account within minutes, so in that
+  # window a manager could refund an order and withdraw the same money. It is
+  # held back while pending and released again if the refund fails.
+  test "a pending refund is held back until it settles or fails" do
     item = build_item(status: "partially_refunded", amount: 10_000)
-    Refund.create!(ticket_item: item, requested_by: @owner, amount: 4_000, status: "pending")
+    refund = Refund.create!(ticket_item: item, requested_by: @owner, amount: 4_000, status: "pending")
 
+    assert_equal 5_760, Withdrawal.available_balance(@group)
+
+    refund.update_columns(status: "failed")
     assert_equal 9_600, Withdrawal.available_balance(@group)
   end
 

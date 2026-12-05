@@ -12,13 +12,7 @@ class Api::V1::WithdrawalsController < Api::BaseController
   # an N+1 round trip per group.
   def groups
     data = Withdrawal.manageable_groups(current_user).map do |group|
-      {
-        id: group.id,
-        name: group.name,
-        currency: "cny",
-        available_amount: Withdrawal.available_balance(group),
-        total_withdrawn: Withdrawal.total_withdrawn(group)
-      }
+      { id: group.id, name: group.name }.merge(Withdrawal.breakdown(group))
     end
     render json: { groups: data }
   end
@@ -27,17 +21,12 @@ class Api::V1::WithdrawalsController < Api::BaseController
   # against this group's pool, by any of its managers (it's their shared
   # money, not the caller's own private history).
   def index
-    render json: WithdrawalBlueprint.render(@group.withdrawals.order(created_at: :desc))
+    render json: WithdrawalBlueprint.render(@group.withdrawals.includes(:user).order(created_at: :desc))
   end
 
   # GET /api/v1/withdrawals/balance?group_id=
   def balance
-    render json: {
-      group_id: @group.id,
-      currency: "cny",
-      available_amount: Withdrawal.available_balance(@group),
-      total_withdrawn: Withdrawal.total_withdrawn(@group)
-    }
+    render json: { group_id: @group.id }.merge(Withdrawal.breakdown(@group))
   end
 
   # POST /api/v1/withdrawals — group_id + bank details. Always withdraws the
