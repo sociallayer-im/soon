@@ -17,6 +17,19 @@ module Flaggable
     scope :not_flagged, -> { where(flagged_at: nil) }
   end
 
+  class_methods do
+    # What `user` may see: everything for a manager, otherwise unflagged rows
+    # plus the user's own. Soft deletes are already excluded by SoftDelete's
+    # default_scope where it applies, so this deliberately does not repeat that
+    # condition — writing it in two places is how the two drift apart.
+    def visible_to(user, manager: false)
+      return all if manager
+      return not_flagged if user.nil?
+
+      not_flagged.or(where(user_id: user.id))
+    end
+  end
+
   def flagged? = flagged_at.present?
 
   def flag!(by:, reason: nil)

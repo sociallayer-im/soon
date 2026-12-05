@@ -43,27 +43,16 @@ class Topic < ApplicationRecord
 
   after_commit :refresh_category_counts!, on: %i[create destroy]
 
-  scope :alive,     -> { not_flagged }
   scope :pinned,    -> { where.not(pinned_at: nil) }
   scope :unpinned,  -> { where(pinned_at: nil) }
   scope :recently_active, -> { order(last_active_mark: :desc, id: :desc) }
 
-  # Board visibility (1.2). Composed with .visible_to below; both are needed —
-  # one answers "may this person see the board", the other "may they see this
-  # particular topic".
+  # Board visibility (1.2). Composed with Flaggable's .visible_to (flag
+  # visibility, 1.3); both are needed — one answers "may this person see the
+  # board", the other "may they see this particular topic".
   scope :in_visible_categories, ->(user) {
     where(category_id: Category.visible_to(user).select(:id))
   }
-
-  # Flag visibility (1.3). Soft deletes are already excluded by the
-  # default_scope, so this deliberately does not repeat that condition —
-  # writing it in two places is how the two drift apart.
-  def self.visible_to(user, manager: false)
-    return all if manager
-    return not_flagged if user.nil?
-
-    not_flagged.or(where(user_id: user.id))
-  end
 
   def closed? = closed_at.present?
   def pinned? = pinned_at.present?
@@ -75,7 +64,7 @@ class Topic < ApplicationRecord
   # Recomputed, never incremented — soft delete and flagging both go through
   # update_columns and fire no callbacks, so an incrementing counter drifts.
   def refresh_last_reply!
-    live = replies.alive.chronological
+    live = replies.not_flagged.chronological
     last = live.last
     attrs = {
       replies_count:      live.count,
