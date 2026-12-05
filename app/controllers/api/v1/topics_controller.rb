@@ -1,6 +1,7 @@
 class Api::V1::TopicsController < Api::BaseController
   include DiscussionRateLimit
   include DiscussionGate
+  include FlagActions
 
   before_action :require_discussion_enabled!
   skip_before_action :authenticate!, only: %i[index show]
@@ -128,19 +129,9 @@ class Api::V1::TopicsController < Api::BaseController
     render json: { result: "ok" }
   end
 
-  def flag
-    authorize @topic, :flag?
-    @topic.flag!(by: current_user, reason: params[:reason])
-    render json: { result: "ok" }
-  end
-
-  def unflag
-    authorize @topic, :flag?
-    @topic.unflag!
-    render json: { result: "ok" }
-  end
-
   private
+
+  def flaggable_record = @topic
 
   # A soft-deleted topic is invisible to everyone including its author, so it
   # is not fetched here at all — restore has to reach past the default scope.

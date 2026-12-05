@@ -1,5 +1,6 @@
 class Api::V1::HackathonProjectsController < Api::BaseController
   include HackathonGate
+  include FlagActions
 
   before_action :require_hackathon_enabled!
   skip_before_action :authenticate!, only: %i[index show]
@@ -156,19 +157,9 @@ class Api::V1::HackathonProjectsController < Api::BaseController
     render_error("new owner must already be a member")
   end
 
-  def flag
-    authorize @project, :flag?
-    @project.flag!(by: current_user, reason: params[:reason])
-    render json: { result: "ok" }
-  end
-
-  def unflag
-    authorize @project, :flag?
-    @project.unflag!
-    render json: { result: "ok" }
-  end
-
   private
+
+  def flaggable_record = @project
 
   def set_project
     @project = HackathonProject.find(params[:id])

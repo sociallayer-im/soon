@@ -2,6 +2,7 @@ require "csv"
 
 class Api::V1::HackathonsController < Api::BaseController
   include HackathonGate
+  include FlagActions
 
   before_action :require_hackathon_enabled!
   skip_before_action :authenticate!, only: %i[index show]
@@ -94,18 +95,6 @@ class Api::V1::HackathonsController < Api::BaseController
     render_detail(@hackathon)
   end
 
-  def flag
-    authorize @hackathon, :flag?
-    @hackathon.flag!(by: current_user, reason: params[:reason])
-    render json: { result: "ok" }
-  end
-
-  def unflag
-    authorize @hackathon, :flag?
-    @hackathon.unflag!
-    render json: { result: "ok" }
-  end
-
   # POST /api/v1/hackathons/:id/judges_team — snapshot the registration
   # event's judges into a group Team so a poll can name them as eligible
   # voters (design/HACKATHON_MODULE.md §6). Idempotent by slug: re-running
@@ -155,6 +144,8 @@ class Api::V1::HackathonsController < Api::BaseController
   end
 
   private
+
+  def flaggable_record = @hackathon
 
   def set_hackathon
     @hackathon = if action_name == "restore"
