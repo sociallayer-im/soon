@@ -49,8 +49,4 @@ class HackathonPolicy < ApplicationPolicy
   def manages_group?
     !!GroupPolicy.new(user, record.group).manage?
   end
-
-  private
-
-  def author? = !!(user && record.user_id == user.id)
 end
