@@ -1,5 +1,6 @@
 class Api::V1::EventRolesController < Api::BaseController
   before_action :set_event
+  before_action :authorize_event_manager!, except: :index
 
   oauth_scope "events:read",  only: %i[index]
   oauth_scope "events:write", only: %i[create update destroy]
@@ -12,8 +13,6 @@ class Api::V1::EventRolesController < Api::BaseController
 
   # POST /api/v1/events/:event_id/event_roles
   def create
-    authorize_event_manager!
-    return if performed?
     return render_error("item_type must be User or Group") unless valid_item_type?
 
     role = @event.event_roles.new(event_role_params)
@@ -26,8 +25,6 @@ class Api::V1::EventRolesController < Api::BaseController
 
   # PATCH /api/v1/events/:event_id/event_roles/:id
   def update
-    authorize_event_manager!
-    return if performed?
     return render_error("item_type must be User or Group") unless valid_item_type?
 
     role = @event.event_roles.find(params[:id])
@@ -40,9 +37,6 @@ class Api::V1::EventRolesController < Api::BaseController
 
   # DELETE /api/v1/events/:event_id/event_roles/:id
   def destroy
-    authorize_event_manager!
-    return if performed?
-
     role = @event.event_roles.find(params[:id])
     role.destroy
     head :no_content
