@@ -228,6 +228,20 @@ class Api::V1::TeamsControllerTest < ActionDispatch::IntegrationTest
     assert_no_match(/max-age=30/, response.headers["Cache-Control"].to_s)
   end
 
+  # The edge cache serves a stored copy to any request whose Vary headers
+  # match. Without Authorization in Vary a signed-in manager got the
+  # anonymous copy — no current_membership, so no edit button.
+  test "group detail and the event list vary on Authorization, CORS Vary kept" do
+    [ "/api/v1/groups/#{@group.id}", "/api/v1/events" ].each do |path|
+      get path, headers: { "Origin" => "https://example.com" }
+      vary = response.headers["Vary"].to_s.split(",").map(&:strip)
+      assert_includes vary, "Authorization", path
+      assert_includes vary, "Origin", path
+      get path, headers: auth_headers(@member)
+      assert_includes response.headers["Vary"].to_s.split(",").map(&:strip), "Authorization", path
+    end
+  end
+
   test "a team-restricted board is visible to its team and to nobody else" do
     ENV["DISCUSSION_ENABLED"] = "true"
     @group.update!(discussion_enabled: true)

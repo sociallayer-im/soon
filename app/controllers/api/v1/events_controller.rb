@@ -240,6 +240,10 @@ class Api::V1::EventsController < Api::BaseController
     options[:include_participants] = false if params[:include_participants].to_s == "false"
     options[:current_participant] = @event.participants.active.find_by(user_id: current_user.id) if current_user
     policy = EventPolicy.new(current_user, @event)
+    # The page's edit button. Clients used to rebuild this rule from the
+    # group membership and event roles and kept drifting from it (missing
+    # group_host, email-matched roles, private tracks); this is the rule.
+    options[:can_edit] = policy.update? if current_user
     options[:activity_history_categories] = policy.activity_history_categories
     options[:group_pass_required] = policy.group_pass_required?
     options[:group_pass_allows_join] = policy.group_pass_allows_join?
