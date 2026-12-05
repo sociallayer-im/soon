@@ -27,7 +27,7 @@ class GroupBlueprint < Blueprinter::Base
   view :card do
     fields :bio, :location, :timezone, :start_date, :end_date, :active,
            :home_banner, :home_banner_link, :banner_image_url, :banner_link_url, :banner_text, :featured_image_url,
-           :social_links, :group_tags, :event_tag_list, :requirement_tag_list, :venue_tag_list,
+           :social_links, :event_tag_list, :requirement_tag_list, :venue_tag_list,
            :can_publish_event, :can_join_event, :can_view_event, :require_event_approval, :self_service_ticket_refunds,
            # Whether this group shows discussion boards, and who may start a
            # topic. The frontend decides whether to draw the tab from the
