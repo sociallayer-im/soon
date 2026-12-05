@@ -129,10 +129,48 @@ class Api::V1::WechatCashierTest < ActionDispatch::IntegrationTest
     assert_equal "OAUTH_FAILED", json_response["code"]
   end
 
-  test "a merchant bound to another official account is refused" do
-    @merchant.update!(app_id: "wxsomeoneelse")
+  test "a merchant bound to another official account gets no link, and an old link is refused" do
     token = token_from(cashier_link)
+    @merchant.update!(app_id: "wxsomeoneelse")
+
+    cashier_link
+    assert_response :unprocessable_entity
+    assert_equal "wechat pay is not configured for this ticket", json_response["error"]
+
     assert_empty pay(token)
     assert_response :unprocessable_entity
+  end
+
+  test "a merchant marked invalid gets no link" do
+    @merchant.update!(status: "invalid")
+    cashier_link
+    assert_response :unprocessable_entity
+  end
+
+  test "a cancelled order goes back to the plain event page, not a payment wait" do
+    token = token_from(cashier_link)
+    @item.update_columns(status: "cancelled")
+    assert_empty pay(token)
+    assert_equal "NOT_PENDING", json_response["code"]
+    assert_equal "https://sola.day/event/detail/#{@event.id}", json_response["return_url"]
+  end
+
+  test "the configured cashier URL keeps its own query, and a bad one switches the cashier off" do
+    ENV["WECHAT_CASHIER_URL"] = "https://soda.fan/wechat-pay?site=sola"
+    url = cashier_link
+    assert_equal "sola", URI.decode_www_form(URI(url).query).to_h["site"]
+    assert token_from(url).present?
+
+    ENV["WECHAT_CASHIER_URL"] = "not a url"
+    cashier_link
+    assert_response :not_found
+  end
+
+  test "the payment link and OAuth code are filtered from the request log" do
+    filter = ActiveSupport::ParameterFilter.new(Rails.application.config.filter_parameters)
+    filtered = filter.filter("t" => "tok", "code" => "c", "coupon_code" => "SAVE10")
+    assert_equal "[FILTERED]", filtered["t"]
+    assert_equal "[FILTERED]", filtered["code"]
+    assert_equal "SAVE10", filtered["coupon_code"]
   end
 end

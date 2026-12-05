@@ -13,13 +13,29 @@ module WechatCashier
   PURPOSE = "wechat_cashier".freeze
 
   def self.enabled?
-    ENV["WECHAT_CASHIER_URL"].present? && WechatOauthCode.configured?
+    base_uri.present? && WechatOauthCode.configured?
+  end
+
+  # nil unless WECHAT_CASHIER_URL is a usable https (or, outside production,
+  # http) URL — a typo must switch the cashier off, not 500 every checkout.
+  def self.base_uri
+    uri = URI.parse(ENV["WECHAT_CASHIER_URL"].to_s)
+    uri if uri.host.present? && (uri.scheme == "https" || (uri.scheme == "http" && !Rails.env.production?))
+  rescue URI::InvalidURIError
+    nil
   end
 
   def self.url_for(ticket_item)
-    uri = URI(ENV.fetch("WECHAT_CASHIER_URL"))
-    uri.query = URI.encode_www_form(t: token_for(ticket_item))
+    uri = base_uri
+    uri.query = [ uri.query.presence, URI.encode_www_form(t: token_for(ticket_item)) ].compact.join("&")
     uri.to_s
+  end
+
+  # Whether the cashier can actually pay this order: an active merchant bound
+  # to the cashier's official account (openid is per-appid). Checked before a
+  # link is handed out, so nobody scans a QR code that can only fail.
+  def self.payable_with?(setting)
+    setting&.status == "active" && setting.app_id.present? && setting.app_id == WechatOauthCode.app_id
   end
 
   def self.token_for(ticket_item)
@@ -41,9 +57,13 @@ module WechatCashier
   # Where the cashier sends the buyer afterwards: the event page on THIS site,
   # never a URL the request supplied. Same return shape as Stripe Checkout's
   # success_url, so the page's existing PaymentReturn waits for the callback.
-  def self.return_url(ticket_item)
+  # An order that is no longer payable for any other reason (cancelled,
+  # expired) goes back to the plain page: nothing will ever confirm it.
+  def self.return_url(ticket_item, awaiting_payment: true)
     base = ENV.fetch("WEB_URL", "http://localhost:4001").chomp("/")
     path = ticket_item.event_id ? "/event/detail/#{ticket_item.event_id}" : "/"
+    return "#{base}#{path}" unless awaiting_payment || ticket_item.status == "succeeded"
+
     "#{base}#{path}?#{URI.encode_www_form(payment: 'success', ticket_item: ticket_item.id)}"
   end
 

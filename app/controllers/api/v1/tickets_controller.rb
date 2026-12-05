@@ -456,6 +456,9 @@ class Api::V1::TicketsController < Api::BaseController
     return render_error("ticket_item is not for wechat") unless ticket_item.payment_provider == "wechat"
     return render_error("ticket_item is not pending") unless ticket_item.status == "pending"
     return unless approved_for_payment?(ticket_item)
+    unless WechatCashier.payable_with?(WechatPaySetting.find_by(id: ticket_item.wechat_pay_setting_id))
+      return render_error("wechat pay is not configured for this ticket")
+    end
 
     render json: { cashier_url: WechatCashier.url_for(ticket_item), expires_in: WechatCashier::TTL.to_i }
   end

@@ -14,13 +14,15 @@ class Api::V1::WechatCashierController < Api::BaseController
     ticket_item = WechatCashier.ticket_item_for(params[:t])
     return render json: { error: "payment link expired", code: "CASHIER_EXPIRED" }, status: :unprocessable_entity unless ticket_item
     return render_error("ticket_item is not for wechat") unless ticket_item.payment_provider == "wechat"
-    return render json: { error: "ticket_item is not pending", code: "NOT_PENDING", return_url: WechatCashier.return_url(ticket_item) }, status: :unprocessable_entity unless ticket_item.status == "pending"
+    unless ticket_item.status == "pending"
+      return render json: { error: "ticket_item is not pending", code: "NOT_PENDING",
+                            return_url: WechatCashier.return_url(ticket_item, awaiting_payment: false) }, status: :unprocessable_entity
+    end
 
     setting = WechatPaySetting.find_by(id: ticket_item.wechat_pay_setting_id)
-    return render_error("wechat pay is not configured for this ticket") unless setting&.status == "active"
     # openid is per-appid: the cashier's official account has to be the one
     # this merchant is bound to, or WeChat refuses the order.
-    return render_error("wechat pay is not configured for this ticket") unless setting.app_id == WechatOauthCode.app_id
+    return render_error("wechat pay is not configured for this ticket") unless WechatCashier.payable_with?(setting)
 
     openid = begin
       WechatOauthCode.openid_for(params[:code])
