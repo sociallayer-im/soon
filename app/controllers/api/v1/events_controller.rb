@@ -153,8 +153,6 @@ class Api::V1::EventsController < Api::BaseController
 
   def set_event
     @event = Event.find_by_id_or_legacy!(params[:id])
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
   # Narrows the browse scope by the request's filter params. Invalid dates are
@@ -230,8 +228,6 @@ class Api::V1::EventsController < Api::BaseController
     scope
   end
 
-  # With a token, the listing carries per-event viewer flags. Two plucks total —
-  # the blueprint checks set membership per event (no N+1).
   # Options for #show. `current_participant` is looked up rather than searched
   # for in the (possibly absent) array, and uses `active` so a withdrawn RSVP
   # reads as "not joined" — the same rule the array itself applies.
@@ -273,7 +269,6 @@ class Api::V1::EventsController < Api::BaseController
       participant.status == "attending" &&
       (participant.payment_status.nil? || participant.payment_status == "succeeded")
   end
-
 
   # A group's admins hear about events created in their group by someone else —
   # the submission they may have to review, or at minimum didn't know about.

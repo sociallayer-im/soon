@@ -94,6 +94,12 @@ class Api::BaseController < ActionController::API
     render_not_found unless wechat_pay_enabled?
   end
 
+  # users.admin is settable in the database only; admin-only controllers gate
+  # every action on it.
+  def require_platform_admin!
+    render json: { error: "Forbidden" }, status: :forbidden unless current_user&.platform_admin?
+  end
+
   def authenticate!
     payload = JwtService.decode(bearer_token)
     @current_user = user_from_payload(payload) or raise ActiveRecord::RecordNotFound
@@ -145,16 +151,19 @@ class Api::BaseController < ActionController::API
 
   attr_reader :oauth_token
 
+  # The shared secret the frontend server sends as ?next_token when it asserts
+  # something only it can know (a WeChat identity, a payment status).
+  def next_token_ok?
+    secret = ENV["NEXT_TOKEN"]
+    # An unset NEXT_TOKEN must not authorize anyone — secure_compare("", "") is
+    # true, so the blank case is guarded explicitly.
+    secret.present? && ActiveSupport::SecurityUtils.secure_compare(params[:next_token].to_s, secret)
+  end
+
   def bearer_token
     request.headers["Authorization"]&.split(" ")&.last
   end
 
-  # Standard HTTP caching (browser + any CDN in front, e.g. Cloudflare) for
-  # public GETs that personalize when a token is present — NOT Next.js's own
-  # fetch cache, which the frontend deliberately avoids relying on. Only sets
-  # Cache-Control when the request is anonymous: an authenticated response
-  # carries per-user fields (is_attending/is_starred/...) and a CDN cache is
-  # shared across users, so caching it would leak one user's flags to another.
   # The groups this caller belongs to, as a Set, resolved once. Blueprints use
   # it to decide whether to render a group's private team badges; doing it per
   # membership row would be one query per member.
@@ -184,6 +193,12 @@ class Api::BaseController < ActionController::API
     }
   end
 
+  # Standard HTTP caching (browser + any CDN in front, e.g. Cloudflare) for
+  # public GETs that personalize when a token is present — NOT Next.js's own
+  # fetch cache, which the frontend deliberately avoids relying on. Only sets
+  # Cache-Control when the request is anonymous: an authenticated response
+  # carries per-user fields (is_attending/is_starred/...) and a CDN cache is
+  # shared across users, so caching it would leak one user's flags to another.
   def cache_when_anonymous!(max_age:)
     # The edge cache in front of the API keys on the URL plus Vary. Without
     # Authorization in Vary it handed the stored anonymous copy to signed-in
@@ -217,6 +232,12 @@ class Api::BaseController < ActionController::API
   end
 
   def render_collection(scope, blueprint:, **blueprint_opts)
+    records, meta = paginate(scope)
+    render json: { data: blueprint.render_as_hash(records, **blueprint_opts), meta: meta }
+  end
+
+  # The page of scope that ?page and ?limit ask for, and its meta block.
+  def paginate(scope)
     limit = params.fetch(:limit, PAGY_DEFAULT_LIMIT).to_i
     limit = PAGY_DEFAULT_LIMIT if limit <= 0
     pagy = Pagy::Offset.new(
@@ -224,11 +245,7 @@ class Api::BaseController < ActionController::API
       page: params.fetch(:page, 1).to_i,
       limit: [ limit, PAGY_MAX_LIMIT ].min
     )
-    records = pagy.records(scope)
-    render json: {
-      data: blueprint.render_as_hash(records, **blueprint_opts),
-      meta: pagy_metadata(pagy)
-    }
+    [ pagy.records(scope), pagy_metadata(pagy) ]
   end
 
   def pagy_metadata(pagy)

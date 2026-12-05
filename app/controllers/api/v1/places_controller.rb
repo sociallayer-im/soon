@@ -39,8 +39,6 @@ class Api::V1::PlacesController < Api::BaseController
 
   def set_place
     @place = Place.find(params[:id])
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
   def place_params

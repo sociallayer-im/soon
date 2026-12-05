@@ -8,7 +8,7 @@ class HackathonProjectBlueprint < Blueprinter::Base
          :tech, :seeking, :recruiting, :submitted_at, :award,
          :stars_count, :members_count, :created_at, :updated_at
 
-  field(:status)  { |p| p.status }
+  field :status
   field(:flagged) { |p| p.flagged? }
   field :flag_reason
 
@@ -16,17 +16,13 @@ class HackathonProjectBlueprint < Blueprinter::Base
 
   view :detail do
     fields :content, :repo_url, :demo_url, :video_url, :repo_links, :demo_links, :video_links, :approved_at, :rejected_at
-    field(:tracks) { |p| p.tracks }
+    fields :tracks, :track
 
     # The rejection reason is for the author, not the wall.
     field :review_note, if: ->(_name, p, options) {
       policy = HackathonProjectPolicy.new(options[:current_user], p)
       policy.owner? || policy.manage_hackathon?
     }
-
-    field :track do |p|
-      p.track
-    end
 
     field :members do |p|
       p.hackathon_project_members.includes(:user).order(:created_at).map do |m|

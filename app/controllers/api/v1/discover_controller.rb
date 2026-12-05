@@ -22,9 +22,7 @@ class Api::V1::DiscoverController < Api::BaseController
     popups = Group.where(active: true).where("group_tags && ARRAY['top']::varchar[]")
                   .where.not("group_tags && ARRAY['hidden']::varchar[]")
                   .order(start_date: :desc).limit(50)
-    events = Event.list_columns.includes(:group, :place, :venue, :owner, :track, tickets: :payment_methods)
-                  .with_track_access(nil).where(visibility: %w[normal open_registration], status: "published")
-                  .where("end_time >= ?", Time.current).order(:start_time).limit(20)
+    events = public_events.where("end_time >= ?", Time.current).order(:start_time).limit(20)
 
     # The homepage's "社区" list: curated by the `pin` tag, capped at 40.
     #
@@ -59,9 +57,7 @@ class Api::V1::DiscoverController < Api::BaseController
     return render json: { events: [], groups: [], users: [], badge_classes: [] } if q.length < 2
 
     like = "%#{Event.sanitize_sql_like(q)}%"
-    events = Event.list_columns.includes(:group, :place, :venue, :owner, :track, tickets: :payment_methods)
-                  .with_track_access(nil).where(visibility: %w[normal open_registration], status: "published")
-                  .where("title ILIKE ?", like).order(start_time: :desc).limit(10)
+    events = public_events.where("title ILIKE ?", like).order(start_time: :desc).limit(10)
     groups = Group.where(active: true)
                   .where("name ILIKE :q OR nickname ILIKE :q", q: like).limit(10)
     users = User.where(active: true)
@@ -74,5 +70,13 @@ class Api::V1::DiscoverController < Api::BaseController
       users: UserBlueprint.render_as_hash(users),
       badge_classes: BadgeClassBlueprint.render_as_hash(badge_classes)
     }
+  end
+
+  private
+
+  # Published events anyone may see, preloaded for EventBlueprint's list view.
+  def public_events
+    Event.list_columns.includes(:group, :place, :venue, :owner, :track, tickets: :payment_methods)
+         .with_track_access(nil).where(visibility: %w[normal open_registration], status: "published")
   end
 end

@@ -2,6 +2,7 @@ require "csv"
 
 class Api::V1::PollsController < Api::BaseController
   include PollGate
+  include FlagActions
 
   before_action :require_poll_enabled!
   skip_before_action :authenticate!, only: %i[index show]
@@ -138,18 +139,6 @@ class Api::V1::PollsController < Api::BaseController
     render json: { result: "ok" }
   end
 
-  def flag
-    authorize @poll, :flag?
-    @poll.flag!(by: current_user, reason: params[:reason])
-    render json: { result: "ok" }
-  end
-
-  def unflag
-    authorize @poll, :flag?
-    @poll.unflag!
-    render json: { result: "ok" }
-  end
-
   # GET /api/v1/polls/:id/export?by=option|voter — CSV, author/manager only.
   # by=voter is refused outright, not downgraded, when visibility hides
   # choices: a silent downgrade hands an admin an aggregate they would read
@@ -171,6 +160,8 @@ class Api::V1::PollsController < Api::BaseController
   end
 
   private
+
+  def flaggable_record = @poll
 
   def set_poll
     @poll = if action_name == "restore"

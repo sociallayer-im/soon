@@ -1,6 +1,7 @@
 class Api::V1::TopicsController < Api::BaseController
   include DiscussionRateLimit
   include DiscussionGate
+  include FlagActions
 
   before_action :require_discussion_enabled!
   skip_before_action :authenticate!, only: %i[index show]
@@ -128,19 +129,9 @@ class Api::V1::TopicsController < Api::BaseController
     render json: { result: "ok" }
   end
 
-  def flag
-    authorize @topic, :flag?
-    @topic.flag!(by: current_user, reason: params[:reason])
-    render json: { result: "ok" }
-  end
-
-  def unflag
-    authorize @topic, :flag?
-    @topic.unflag!
-    render json: { result: "ok" }
-  end
-
   private
+
+  def flaggable_record = @topic
 
   # A soft-deleted topic is invisible to everyone including its author, so it
   # is not fetched here at all — restore has to reach past the default scope.
@@ -174,7 +165,8 @@ class Api::V1::TopicsController < Api::BaseController
     end
 
     scope = scope.where("tags && ARRAY[?]::varchar[]", params[:tags].to_s.split(",")) if params[:tags].present?
-    scope = scope.where("title ILIKE ?", "%#{escape_like(params[:search])}%") if params[:search].present?
+    # Escaped: an unescaped "_" or "%" in the search box matches everything.
+    scope = scope.where("title ILIKE ?", "%#{Topic.sanitize_sql_like(params[:search].to_s)}%") if params[:search].present?
     scope = scope.where(user_id: User.resolve!(params[:user_id]).id) if params[:user_id].present?
 
     if params[:starred_id].present?
@@ -191,15 +183,6 @@ class Api::V1::TopicsController < Api::BaseController
     when "unanswered" then scope.where(replies_count: 0).recently_active
     else scope.order(Arel.sql("pinned_at DESC NULLS LAST")).recently_active
     end
-  end
-
-  # % and _ are LIKE metacharacters, so an unescaped search box is a search box
-  # where typing "_" matches everything. Nothing can escape the scope this way —
-  # the query is still parameterised and still bounded by the visibility scopes
-  # — but the results are wrong, and a bare "%" makes the endpoint return the
-  # whole board as if it were a match.
-  def escape_like(term)
-    term.to_s.gsub(/[\\%_]/) { |ch| "\\#{ch}" }
   end
 
   def star_scope(user)

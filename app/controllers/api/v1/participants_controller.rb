@@ -54,11 +54,8 @@ class Api::V1::ParticipantsController < Api::BaseController
     scope = registrations.where(event_id: events.select(:id))
                          .includes(event: [ :group, :place, :venue, :owner, :track, { tickets: :payment_methods } ])
                          .order(Arel.sql("registered_at DESC NULLS LAST"), id: :desc)
-    limit = params.fetch(:limit, PAGY_DEFAULT_LIMIT).to_i
-    limit = PAGY_DEFAULT_LIMIT if limit <= 0
-    pagy = Pagy::Offset.new(count: scope.count, page: params.fetch(:page, 1).to_i, limit: [ limit, PAGY_MAX_LIMIT ].min)
-    data = pagy.records(scope).map { |participant| registration_payload(participant) }
-    render json: { data: data, meta: pagy_metadata(pagy) }
+    participants, meta = paginate(scope)
+    render json: { data: participants.map { |participant| registration_payload(participant) }, meta: meta }
   end
 
   # GET /api/v1/registrations/:id
@@ -230,8 +227,6 @@ class Api::V1::ParticipantsController < Api::BaseController
     render_error(e.message)
   rescue ActiveRecord::RecordInvalid => e
     render_error(e.record.errors.full_messages.join(", "))
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
   # DELETE /api/v1/events/:event_id/participants/:id
@@ -304,8 +299,6 @@ class Api::V1::ParticipantsController < Api::BaseController
     # which is a thing people do to a button that reloads the page. The other
     # request already did it, so this one has nothing to report but success.
     head :no_content
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
   # POST /api/v1/events/:event_id/participants/:id/approve
@@ -338,8 +331,6 @@ class Api::V1::ParticipantsController < Api::BaseController
       end
       render json: ParticipantBlueprint.render(participant)
     end
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
   # POST /api/v1/events/:event_id/participants/:id/reject
@@ -369,8 +360,6 @@ class Api::V1::ParticipantsController < Api::BaseController
     end
   rescue TicketItem::PaymentStillOpen => e
     render_error(e.message)
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
   private def with_review_locks
@@ -507,8 +496,6 @@ class Api::V1::ParticipantsController < Api::BaseController
 
   def set_event
     @event = Event.find(params[:event_id])
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
 end

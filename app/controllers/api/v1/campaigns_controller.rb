@@ -2,6 +2,7 @@ class Api::V1::CampaignsController < Api::BaseController
   skip_before_action :authenticate!, only: %i[index show]
   before_action :authenticate_optional!, only: %i[index show]
   before_action :set_campaign, only: %i[show update submit destroy]
+  before_action :require_editor!, only: %i[update submit destroy]
 
   def index
     editor = false
@@ -32,8 +33,6 @@ class Api::V1::CampaignsController < Api::BaseController
   end
 
   def update
-    return render_error("forbidden", status: :forbidden) unless editor?
-
     @campaign.assign_attributes(campaign_params)
     ActiveRecord::Base.transaction do
       if @campaign.status == "in_review"
@@ -53,8 +52,6 @@ class Api::V1::CampaignsController < Api::BaseController
   # Removes the series and its review tasks. Linked events stay; event_ids is
   # only an array on the campaign.
   def destroy
-    return render_error("forbidden", status: :forbidden) unless editor?
-
     ActiveRecord::Base.transaction do
       Activity.where(item: @campaign).delete_all
       @campaign.destroy!
@@ -63,7 +60,6 @@ class Api::V1::CampaignsController < Api::BaseController
   end
 
   def submit
-    return render_error("forbidden", status: :forbidden) unless editor?
     return render_error("campaign cannot be submitted") unless @campaign.status.in?(%w[draft changes_requested])
 
     ActiveRecord::Base.transaction do
@@ -83,6 +79,10 @@ class Api::V1::CampaignsController < Api::BaseController
 
   def editor?
     current_user.present? && @campaign.owner_id == current_user.id
+  end
+
+  def require_editor!
+    render_error("forbidden", status: :forbidden) unless editor?
   end
 
   def campaign_params

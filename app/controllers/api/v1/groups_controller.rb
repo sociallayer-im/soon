@@ -43,11 +43,7 @@ class Api::V1::GroupsController < Api::BaseController
     # The roster is not part of the group: pages that list members call
     # GET /groups/:id/memberships.
     group = Group.with_detail_summary.resolve!(params[:id])
-    render json: GroupBlueprint.render(group, view: :detail,
-                                       viewer_id: current_user&.id,
-                                       member_group_ids: member_group_ids,
-                                       managed_group_ids: managed_group_ids,
-                                       visible_tracks: group.tracks.merge(Track.visible_to(current_user)))
+    render_detail(group, visible_tracks: group.tracks.merge(Track.visible_to(current_user)))
   end
 
   # POST /api/v1/groups/:id/freeze
@@ -55,8 +51,7 @@ class Api::V1::GroupsController < Api::BaseController
   def freeze
     authorize @group
     @group.update!(active: false)
-    render json: GroupBlueprint.render(@group, view: :detail, viewer_id: current_user&.id, member_group_ids: member_group_ids,
-                                       managed_group_ids: managed_group_ids)
+    render_detail(@group)
   end
 
   # POST /api/v1/groups/:id/send_email — manager broadcast to members.
@@ -91,9 +86,7 @@ class Api::V1::GroupsController < Api::BaseController
     # Enqueued after the transaction commits, not inside it — a job picked up
     # before the commit lands would look up a group that isn't there yet.
     GroupRegisteredMailJob.perform_later(group_id: group.id)
-    render json: GroupBlueprint.render(group, view: :detail, viewer_id: current_user&.id,
-                                       member_group_ids: member_group_ids,
-                                       managed_group_ids: managed_group_ids), status: :created
+    render_detail(group, status: :created)
   rescue ActiveRecord::RecordInvalid => e
     render_error(e.record.errors.full_messages.join(", "))
   end
@@ -110,9 +103,7 @@ class Api::V1::GroupsController < Api::BaseController
     end
 
     if @group.update(attrs)
-      render json: GroupBlueprint.render(@group, view: :detail, viewer_id: current_user&.id,
-                                         member_group_ids: member_group_ids,
-                                         managed_group_ids: managed_group_ids)
+      render_detail(@group)
     else
       render_error(@group.errors.full_messages.join(", "))
     end
@@ -137,6 +128,12 @@ class Api::V1::GroupsController < Api::BaseController
 
   def set_group
     @group = Group.find(params[:id])
+  end
+
+  def render_detail(group, status: :ok, **options)
+    render json: GroupBlueprint.render(group, view: :detail, viewer_id: current_user&.id,
+                                       member_group_ids: member_group_ids,
+                                       managed_group_ids: managed_group_ids, **options), status: status
   end
 
   # You can only nest a group under a parent you actually manage — otherwise

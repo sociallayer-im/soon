@@ -56,8 +56,4 @@ class Api::V1::AdminWithdrawalsController < Api::BaseController
   def set_withdrawal
     @withdrawal = Withdrawal.find(params[:id])
   end
-
-  def require_platform_admin!
-    render json: { error: "Forbidden" }, status: :forbidden unless current_user&.platform_admin?
-  end
 end
