@@ -83,11 +83,6 @@ class Withdrawal < ApplicationRecord
     scope.where(SETTLED_SQL, now: Time.current, cutoff: HOLD_WITHOUT_EVENT.ago)
   end
 
-  # The orders that still hold money: paid, wholly or in part.
-  def self.wechat_ticket_items(group, currency: "cny")
-    wechat_orders(group, statuses: %w[succeeded partially_refunded], currency: currency)
-  end
-
   # Where a group's WeChat money stands, before withdrawals — over all its
   # orders, or only those whose revenue has settled (see HOLD_WITHOUT_EVENT).
   #

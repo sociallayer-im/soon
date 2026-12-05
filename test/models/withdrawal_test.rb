@@ -96,7 +96,7 @@ class WithdrawalTest < ActiveSupport::TestCase
   test "a group-ticket order (group_id set directly) is still counted once" do
     item = build_item(ticket_type: "group", group_id: @group.id)
     assert_equal 9_600, Withdrawal.available_balance(@group)
-    assert_equal [ item.id ], Withdrawal.wechat_ticket_items(@group).pluck(:id)
+    assert_equal [ item.id ], Withdrawal.wechat_orders(@group, statuses: %w[succeeded]).pluck(:id)
   end
 
   test "the group's balance is shared across its managers — one manager's withdrawal reduces it for all" do

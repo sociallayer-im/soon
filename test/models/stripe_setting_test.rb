@@ -12,7 +12,6 @@ class StripeSettingTest < ActiveSupport::TestCase
     assert_equal "live", live.mode
     assert_equal "test", test_key.mode
     assert_equal "test", restricted_test.mode
-    assert restricted_test.test_mode?
   end
 
   test "secret_key round-trips (stored plaintext by decision, masked at the API boundary)" do

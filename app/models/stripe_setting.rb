@@ -25,8 +25,6 @@ class StripeSetting < ApplicationRecord
   before_validation :detect_mode
   before_validation :default_name
 
-  def test_mode? = mode == "test"
-
   # The only key-derived value that may ever reach a serializer or the UI.
   def masked_key = "…#{secret_key.to_s.last(4)}"
 
