@@ -10,6 +10,8 @@ class Api::V1::WithdrawalsControllerTest < ActionDispatch::IntegrationTest
     create_membership(user: @manager, group: @group, role: "manager")
     @event = create_event(group: @group, owner: @owner)
     @ticket = create_ticket(event: @event, quantity: 10)
+    # Ended: an event's WeChat revenue is only withdrawable once it is over.
+    @event.update_columns(start_time: 2.days.ago, end_time: 1.day.ago)
     @buyer = create_user
     TicketItem.create!(ticket: @ticket, event: @event, user: @buyer, ticket_type: "event",
       status: "succeeded", amount: 10_000, currency: "cny", payment_provider: "wechat")

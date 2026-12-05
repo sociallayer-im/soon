@@ -8,6 +8,10 @@ class RefundBlueprint < Blueprinter::Base
   identifier :id
 
   fields :amount, :currency, :status, :full_refund, :reason, :created_at, :updated_at
+  # `amount` is what the buyer was sent. When the group's rule put the service
+  # fee on the buyer, fee_amount was withheld on top of it — the two together
+  # are how much of the order the refund used up.
+  fields :fee_amount, :fee_bearer
 
   # Why a refund failed — the provider's own message. The organizer is the
   # only one who can act on it (retry, or fix it in the merchant console).

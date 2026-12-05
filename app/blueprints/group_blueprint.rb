@@ -5,6 +5,19 @@ class GroupBlueprint < Blueprinter::Base
   # group_tags travels with every embedded group so a schedule card can tell a
   # space from an organization without a second request.
   fields :name, :nickname, :image_url, :logo_url, :created_at, :group_tags
+  # Who bears the service fee on a WeChat Pay refund (none | organizer |
+  # buyer). On the default view because a group travels embedded in its
+  # events, and both sides of a sale need it there: the buyer before paying,
+  # the organizer when pricing a ticket. Read-only — see AdminRefundFeesController.
+  field :wechat_refund_fee_mode
+  field :wechat_refund_fee_percent do |_group|
+    Ticketing::RefundTerms.fee_percent
+  end
+
+  # The admin list of refund-fee rules: just enough to recognise the group.
+  view :refund_fee do
+    excludes :image_url, :logo_url, :group_tags
+  end
 
   # Every scalar a group page or popup-city card needs, and no sub-resources.
   # Use this for LISTS. :detail on a list embeds each group's whole membership

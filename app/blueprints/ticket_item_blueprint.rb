@@ -30,6 +30,17 @@ class TicketItemBlueprint < Blueprinter::Base
 
     association :ticket, blueprint: TicketRefBlueprint
 
+    # The terms a refund of THIS order would be made on right now: the group's
+    # rule, already adjusted for the cases that override it (not a WeChat
+    # order; the organizer cancelled the event). The refund dialog shows the
+    # organizer what the buyer will receive before they confirm.
+    field :refund_fee_mode do |item, _options|
+      Ticketing::RefundTerms.mode_for(item)
+    end
+    field :refund_fee_percent do |_item, _options|
+      Ticketing::RefundTerms.fee_percent
+    end
+
     # Ordered oldest-first so the client can render them as a timeline without
     # having to know to sort.
     association :refunds, blueprint: RefundBlueprint do |item, _options|

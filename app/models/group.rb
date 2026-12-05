@@ -63,6 +63,10 @@ class Group < ApplicationRecord
   # (/group/<name>) so it must be well-formed and unique. Same shape as a user
   # name; see HandleName, which is also where the guard that keeps the six
   # existing out-of-range group handles saveable lives.
+  # Who bears the service fee when a WeChat Pay order is refunded — see
+  # Ticketing::RefundTerms. Set by a platform admin only: it decides what the
+  # platform is paid, so it is not the group's own to change.
+  validates :wechat_refund_fee_mode, inclusion: { in: %w[none organizer buyer] }
   validates :name, presence: true, uniqueness: true
   include HandleName
 

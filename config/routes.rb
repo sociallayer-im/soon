@@ -405,6 +405,8 @@ Rails.application.routes.draw do
       # WECHAT_PAY_ENABLED: an SG admin should still be able to see/settle
       # historical CN withdrawals if deployments are ever consolidated.
       resources :admin_withdrawals, path: "admin/withdrawals", only: %i[index update]
+      # Per-group rule for who bears the service fee on a WeChat Pay refund.
+      resources :admin_refund_fees, path: "admin/refund_fees", only: %i[index update]
 
       resources :vouchers, only: %i[index show create] do
         collection do
