@@ -2,7 +2,7 @@
 
 Status: 现状记录，随代码更新（最后核对 2026-08-18，对照
 `app/policies/*`、`app/controllers/api/v1/memberships_controller.rb`、
-`app/controllers/api/base_controller.rb`）。
+`app/controllers/api/base_controller.rb`；§8 收款权限核对于 2026-12-05）。
 
 这份文档写的是**当前代码真实的行为**，不是设想。每一条都能在上面那几个文件里
 找到对应；有过变更的地方注明了日期和原因。
@@ -222,3 +222,28 @@ flag 与软删的区别是**给谁看**：被 flag 的内容作者仍看得见�
    则更糟：数据被删而不是转移。`team_memberships` 还要注意**顺序**——它必须在
    memberships 去重**之前**转移，否则 `Membership#after_destroy` 会把还没交接的
    行删掉，合并成功而 team 静默消失。
+
+---
+
+## 8. 收费门票与收款（2026-12-05）
+
+这些规则管的是**钱进谁的账、谁能把钱退出去**，所以比一般的"能不能编辑活动"更严格。能编辑门票（`EventPolicy#update?`：活动主办人、社群管理员、共同主办人）是前提，不是充分条件。
+
+| 操作 | 谁 | 在哪里检查 |
+|---|---|---|
+| 给门票加**微信支付**价格 | 社群 manager/owner，**并且**活动主办人也必须是社群 manager/owner | `TicketsController#wechat_organizer_rejected?`、`EventsController#nested_wechat_organizer_error` |
+| 给门票加**银行卡（Stripe）**价格 | 社群 manager/owner | `Ticketing::NewPaymentMethodRules` |
+| Stripe 价格用哪个 key | 只能用**活动主办人自己的** key；编辑者只能在主办人的 key 里选，不能改 key | `stripe_setting_rejected?`、`reject_foreign_stripe_settings!`、`GET /stripe_settings/for_event` |
+| 设置或修改**加密货币**收款钱包、代币、链 | 活动主办人，或社群 manager/owner。**共同主办人不行** | `Ticketing::NewPaymentMethodRules` |
+| 改加密货币收款方式（钱包/代币/链/删除） | 上一行的人，且该收款方式**没有正在等待付款的订单** | 同上 |
+| 新的加密货币价格用 Polygon | 没有人（已停用；已有的照常收款） | 同上 |
+| 给订单退款 | 活动主办人、共同主办人、社群 manager/owner；没有活动的社群票由社群 owner 退 | `TicketItemPolicy#refund?` |
+| 开关"允许用户自助退票" | 社群 manager/owner | `GroupsController#update` |
+| 查看余额、申请提现 | 社群 manager/owner（余额属于社群，所有管理员共享） | `Withdrawal.may_manage?` |
+| 打款 / 驳回提现，设置社群的退款手续费规则 | 平台管理员 | `require_platform_admin!` |
+
+三点容易忽略：
+
+1. **规则只管"新加"，不管"已有"。** `NewPaymentMethodRules` 只在收款方式是新的、或被改到新的链上时生效；已经存在的收款方式照常可改价格、可删除。所以收紧规则不会让已经在卖的票突然没法编辑。代价是：旧数据里可能仍有普通成员设置的 Stripe 价格。
+2. **两种写入路径都要拦。** 门票既可以单独增改（`/events/:id/tickets`），也可以随活动一起创建（`POST /events` 的 `tickets`）。每加一条收款规则都要同时接到两处，后者用 `raise InvalidChild` 让整个活动回滚。
+3. **前端只是提示。** 票务表单对非管理员隐藏"添加微信支付/银行卡"按钮，但没有对共同主办人隐藏加密货币钱包字段——他们保存时会看到 API 的错误。真正的规则在后端。

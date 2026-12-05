@@ -2,6 +2,78 @@
 
 All notable changes to `soon/` are recorded here.
 
+## 2026-12-05 — WeChat Pay on sola.day, payment safety review, crypto verification fixed
+
+Changes between 2026-08-26 and 2026-12-04 are not recorded in this file.
+
+Everything below shipped on 2026-12-05 to both deployments:
+
+| Deployment | Backend | Frontend |
+|---|---|---|
+| sola.day | soon `main` `c7e9ccc` | `seastar-app@347b2b8` |
+| soda.fan | soon `integration/soda-merge` `7db7393` (the same commits cherry-picked) | `seastar-app@347b2b8` |
+
+There is one migration, `20261205100000`. It is additive and has defaults.
+soda.fan runs no migrations on boot, so it was applied there by hand.
+
+**The edge cache served signed-in viewers the anonymous copy (`f6bcbb8`).**
+- `groups#show` and `events#index` send `public, max-age=30` to anonymous callers.
+- Without `Authorization` in `Vary`, the cache in front of the API returned that same copy to signed-in callers.
+- A group manager therefore saw no edit button on an event, and lists lost `is_attending` and `is_starred`.
+- Both actions now always send `Vary: Authorization`.
+- Event detail also returns `can_edit` (`EventPolicy#update?`), so clients no longer rebuild the rule themselves. Their copies had already drifted: they missed `group_host` and email-matched roles.
+
+**WeChat Pay on a domain without an ICP filing (`eb900bb`, `e77b366`).**
+- sola.day cannot be a JSAPI payment directory, so the payment page is a hosted cashier on soda.fan.
+- The order, the merchant, the callback and refunds all stay on sola.day.
+- Details: WECHAT_INTEGRATION.md §6.
+- sola.day and soda.fan now share one merchant. A real ¥0.10 payment and an organizer refund were tested on sola.day.
+
+**Payment review (`a723c73`).**
+- `verify_payment` stored the client's txhash on fiat orders and dropped WeChat's `transaction_id`, so those orders could never be refunded. It now stores the provider's reference, and the callback fills in a missing one.
+- A WeChat refund now falls back to `out_trade_no`. This also repairs orders that were already settled the old way.
+- An expired Stripe session that had been replaced no longer times out the order whose newer session is still open.
+- One Stripe account can no longer be connected twice in the same mode. The two webhook endpoints were dropping each other's events.
+- A Stripe key cannot be removed or replaced while it has partially refunded or disputed orders.
+- Withdrawals:
+  - The balance now shows its parts: gross, refunded, refunds in progress, fee, pending, paid out and overdrawn.
+  - A pending refund is held back from the balance.
+  - The requester is emailed when a withdrawal is settled or rejected.
+
+**WeChat revenue is held until the event ends, and each group has a refund-fee rule (`0bbcd6e`).**
+- This closes "withdraw the balance, then refund buyers out of the platform's pooled account".
+- A refund that the group's unclaimed balance cannot cover is refused.
+- Details: WECHAT_INTEGRATION.md §7.
+
+**Crypto payments could be marked paid without paying (`6e41d13`).**
+- `EvmPaymentVerifier` matched a `PaymentTrasnfered` log by its contents and never checked which contract emitted it.
+- All six fields of that event are non-indexed data. Any contract could emit an identical log for a few cents of gas and have an unpaid order confirmed.
+- Only the PayHub contract on each chain counts now.
+- The same commit fixes four more problems:
+  - Crypto methods saved from the ticket form had no token address at all, so they could not be paid.
+  - A payment confirmed after the 35-minute reservation was lost.
+  - A co-host could point crypto revenue at their own wallet.
+  - `set_payment_status` verified on a chain taken from the request rather than the order's own chain.
+- Details and the token table: PAYMENTS_PLAN.md §9.
+
+**Who may sell on which payment rail (`6e41d13`, frontend `74bd0bf`).**
+- Card (Stripe) prices can be added only by a group manager or owner. Until now that held for WeChat prices only.
+- New crypto prices can no longer use Polygon.
+- Methods already saved on a ticket are unaffected.
+- The ticket form refuses a ticket that is set to "Payment" but has no payment method or has a crypto price of 0. It used to save it as a free ticket without saying so.
+- Switching a saved paid ticket to "Free" now really removes its methods. Before, the methods stayed and the ticket kept charging.
+- The full permission table is in PERMISSIONS.md §8.
+
+**USDC on Arbitrum (`c7e9ccc`).**
+- Arbitrum offered only USDT, so a USDC price that listed Arbitrum could not be paid there.
+- Circle's native USDC (`0xaf88…5831`) is now offered on Arbitrum.
+- Every configured token address was checked on chain on the same day.
+
+**Frontend only.**
+- The ticket form no longer shows the members-only and track controls (`9ea6fec`). Values already set are kept and still enforced.
+- The Dashboard link is removed from the group sidebar (`74bd0bf`).
+- The SDK sends every request that carries a token with `cache: 'no-store'` (`d74b567`).
+
 ## 2026-08-26 — CN image uploads moved off R2 to Aliyun OSS
 
 Deployed to CN only as `355ea24` (SG unaffected — still R2). Reported as

@@ -841,3 +841,55 @@ sola.day 没有 ICP 备案，无法登记为公众号“网页授权域名”或
 - sola-api：`WECHAT_PAY_ENABLED=true`、`WECHAT_CASHIER_URL=https://soda.fan/wechat-pay`、`WECHAT_OA_APP_ID`、`WECHAT_OA_APP_SECRET`。公众号必须是商户绑定的那一个，并按 §5 导入商户配置（`wechat_pay:install`）。
 - sola-web 构建：`NEXT_PUBLIC_WECHAT_PAY_ENABLED=true`、`NEXT_PUBLIC_WECHAT_CASHIER=true`。
 - soda-web 构建：`NEXT_PUBLIC_WECHAT_CASHIER_API=https://api.sola.day`。运行时环境里已有 `WECHAT_APP_ID`。
+
+## 7. 收入冻结、退款手续费与提现（2026-12-05）
+
+对应提交：soon `a723c73`、`0bbcd6e`，前端 seastar-app `cf5b69f`、`ee24bf7`。数据库迁移为 `20261205100000`：新增 `groups.wechat_refund_fee_mode`，以及 `refunds.fee_amount` 和 `refunds.fee_bearer`。
+
+微信支付的钱全部进入平台商户号，再按社群（group）提现。所以每个社群在平台账上有一个余额，`Withdrawal.breakdown` 负责计算它。这一节解决的问题是：社群先把余额提走，再让平台垫钱退款给买家。
+
+### 7.1 收入冻结
+- 活动结束后，该活动的微信收入才能提现。活动结束前，这部分显示为"冻结中"（`held_amount`）。
+- 不属于任何活动的订单（例如会员卡、社群票），在付款 7 天后（`HOLD_WITHOUT_EVENT`）才能提现。
+- 管理员发起微信退款时，如果社群未提现的余额不够支付这笔退款，接口会拒绝，错误码是 `INSUFFICIENT_GROUP_BALANCE`。检查时持有提现所用的同一把社群锁，所以"退款"和"提现"不会同时动用同一笔钱。
+- 如果社群余额已经不足以覆盖一笔待处理的提现，平台管理员无法把它标记为已打款。
+
+### 7.2 退款手续费规则
+平台对微信收入收取 4% 的服务费，社群实得 96%（`Withdrawal::NET_NUM / NET_DEN`）。手续费 = 退款额 − ⌊退款额 × 96%⌋，所以这部分向上取整到分。例如退 ¥0.10，手续费是 1 分。
+
+每个社群有一条规则，存在 `groups.wechat_refund_fee_mode`，默认是 `organizer`。只有平台管理员能修改：接口是 `GET /admin/refund_fees` 和 `PATCH /admin/refund_fees/:group_id`，页面是 `/admin/refund-fees`。
+
+| 规则 | 买家收到 | 手续费由谁承担 |
+|---|---|---|
+| `none` | 全额 | 免收手续费（即这次改动之前的做法） |
+| `organizer` | 全额 | 社群承担，从社群余额里扣 |
+| `buyer` | 退款额减去手续费 | 买家承担。但如果活动是主办方取消的，按 `organizer` 处理：买家拿回全额，手续费由社群承担 |
+
+- 每笔退款都会记下当时扣的手续费和由谁承担（`refunds.fee_amount`、`fee_bearer`），所以以后改规则不会改写已经完成的退款。这次改动之前的退款不带手续费记录。
+- 下面这些地方都会显示适用的规则：社群余额、主办方的订单页、退款确认框、买家付款前的提示、自助取消时预扣的金额。
+
+### 7.3 提现
+- `/withdrawals/balance` 和 `/withdrawals/groups` 返回余额明细：总收入、已退款、退款处理中、服务费、退款手续费、冻结中、已申请、已打款、透支。前端把这些显示成可以逐项加总的几行。
+- 处理中的退款会先从可提现余额里扣下来。退款失败后，这部分会重新释放回余额。
+- 提现由社群的管理员和创建者共同管理。每条提现记录都会写明是谁申请的。
+- 银行卡号里的空格会被去掉。打款或驳回后，系统会发邮件通知申请人。之前发给平台管理员的邮件把金额按最小单位（分）显示，现已修正。
+
+### 7.4 可以退款的订单
+`a723c73` 之前，`verify_payment` 会在微信订单上存下客户端传来的 txhash，丢掉微信的 `transaction_id`，导致这些订单永远无法退款。现在的做法是：
+- 订单只存支付方返回的单号；
+- 支付回调会补上缺失的单号；
+- 微信退款在没有 `transaction_id` 时，改用我们自己的订单号（`out_trade_no`）发起。
+
+这样，已经用旧方式结算的订单也能退款。
+
+### 7.5 sola.day 上线记录（2026-12-05）
+- **sola-api 的环境变量**：从 soda.fan 后端复制了 8 个 `WECHAT_PAY_*` 变量。`WECHAT_OA_APP_ID` 和 `WECHAT_OA_APP_SECRET` 取自 soda.fan 网页服务的 `WECHAT_APP_ID` 和 `WECHAT_APP_SECRET`。另外设置了 `WECHAT_PAY_ENABLED=true` 和 `WECHAT_CASHIER_URL=https://soda.fan/wechat-pay`。
+- **商户配置**：用 `bin/rails wechat_pay:install` 导入。sola.day 和 soda.fan 现在共用同一个微信商户号。
+- **sola-web 构建**：打开了 `NEXT_PUBLIC_WECHAT_PAY_ENABLED` 和 `NEXT_PUBLIC_WECHAT_CASHIER` 两个开关。
+- **实测**：在 sola.day 的活动 test pay 上做了一笔 ¥0.10 的真实付款。
+  - 主办方取消活动后，活动停在"取消中"，直到这笔已付款的订单被退款，才变成"已取消"。取消活动不会自动退款。
+  - 退款 9 秒内到账，手续费 1 分，按 `organizer` 规则由社群承担。
+- **尚未核对**：微信后台的两项设置还没有逐项检查——JSAPI 支付授权目录是否覆盖 `https://soda.fan/wechat-pay`，以及公众号网页授权域名是否为 soda.fan。不过真实付款已经成功。
+
+### 7.6 谁可以设置微信价格
+没有变化：操作人必须是社群的管理员或创建者，活动主办人也必须是。`a723c73` 修正了一个漏洞：以 `chains: ["wechat"]` 方式提交的收款方式此前能绕过这条检查。完整的收款权限见 PERMISSIONS.md §8。

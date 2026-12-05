@@ -771,3 +771,107 @@ is one place to lose.
 The **absence** of an actor is equally deliberate: a callback or a sweeper run
 has none, so `refund_succeeded` shows no name. That blank is what distinguishes
 "a manager ordered this refund" from "the provider settled it".
+
+## 9. Payment rails and crypto verification (2026-12-05)
+
+Shipped in soon `6e41d13` and `c7e9ccc`, and in the frontend in seastar-app `74bd0bf` and `347b2b8`.
+Before that, a review of the crypto code found that a crypto order could be confirmed without any money moving.
+
+### 9.1 Who may put which rail on a ticket
+
+The rules are checked in `Ticketing::NewPaymentMethodRules` and in `TicketsController#wechat_organizer_rejected?`.
+Both are called from the standalone ticket endpoints and from tickets created inline with an event.
+
+| Rail | Who may add it | Extra conditions |
+|---|---|---|
+| WeChat Pay | A group manager or owner | The event owner must also be a group manager or owner. This rule is unchanged. |
+| Card (Stripe) | A group manager or owner | The method may only name a key that belongs to the event owner (§2.1). |
+| Crypto | The event owner, or a group manager or owner | The wallet, token and chains are frozen while any order on the method is still awaiting payment. |
+
+How these rules treat existing data:
+- **Saved methods are unaffected.** A rule is applied only to a rail being added: a new method, or a saved method moved onto another chain.
+- **Removing a method is always allowed,** with one exception: a crypto method that still has an order awaiting payment cannot be removed.
+- **Co-hosts can still edit tickets.** The crypto rule only stops them from changing where the money goes.
+- **The wallet is frozen during a pending order** because verification reads the method as it is now. Changing the wallet stranded buyers who had already paid the old one.
+
+**Polygon is retired** (`RETIRED_CHAINS`, and `RETIRED_CRYPTO_CHAINS` in the frontend).
+- A new crypto price cannot list Polygon.
+- Tickets that already list it remain payable.
+- The ticket form still shows the Polygon checkbox on those methods so it can be unticked.
+
+### 9.2 Verification
+
+`EvmPaymentVerifier.verify` accepts a payment only if the transaction receipt contains a `PaymentTrasnfered` log that meets all of these:
+- **It was emitted by the PayHub contract for that chain** (`PAYHUB_ADDRESSES`):
+  - Ethereum: `0xa17D…0957`
+  - Every other chain: `0xA734…f0a8`
+  - This check was missing. Every field of that event is non-indexed data, so any contract could emit a byte-identical log.
+- **Receiver, token, amount and order match:**
+  - the receiver is the method's wallet;
+  - the token is the resolved token address (§9.3);
+  - the amount is at least the order amount;
+  - the product id and item id are the event and the order.
+
+Other rules:
+- **No token address means no match.** An empty token address fails at once instead of being compared.
+- **`SKIP_TX_VERIFY` is ignored in production.**
+- **A transaction pays for one order only.** The unique index on `ticket_items.txhash` enforces this whatever the order's status. When two orders race for one transaction, the loser gets an error instead of a 500.
+- **`set_payment_status` uses the order's own chain,** never a chain sent in the request.
+
+### 9.3 Token addresses
+
+The ticket form only ever sent a token name. As a result, every crypto method created from it had neither `token_address` nor `chain_token_addresses` set, and buyers saw "Token address not found".
+
+`PaymentMethod#token_address_for_chain` now resolves the address in this order:
+1. An explicit address for that chain in `chain_token_addresses`.
+2. The method's own `token_address`, if the method lists only one chain. Older single-chain methods were saved this way.
+3. The standard contract for `token_name` on that chain, from `TOKEN_ADDRESSES`.
+4. As a last resort, `token_address` on a multi-chain method.
+
+The API's `chain_token_addresses` field returns the resolved address for every chain the method lists, so the buyer's wallet never has to guess.
+
+Validation:
+- A new crypto method, or a saved one whose relevant fields change, must have:
+  - a 0x wallet address;
+  - at least one chain;
+  - a price above 0;
+  - a token available on every chain it lists.
+- For example, USDT is refused on Base.
+
+`TOKEN_ADDRESSES` must match seastar-app's `src/utils/payment_setting.ts`. Every address below was checked on chain on 2026-12-05: each is a 6-decimal token, and the PayHub contract exists on every chain.
+
+| Chain | USDT | USDC |
+|---|---|---|
+| Ethereum | `0xdAC1…1ec7` | `0xA0b8…eB48` (native) |
+| Polygon | `0xc213…8e8F` (now USDT0) | `0x2791…4174`, **the bridged USDC.e** |
+| Optimism | `0x94b0…8e58` | `0x0b2C…Ff85` (native) |
+| Arbitrum | `0xFd08…Cbb9` (USDT0) | `0xaf88…5831` (native, added 2026-12-05) |
+| Base | none | `0x8335…2913` (native) |
+
+Two of these are deliberate choices:
+- **Polygon keeps USDC.e.** Native USDC on Polygon is `0x3c49…3359`, but existing tickets have always taken USDC.e, and Polygon is retired for new prices.
+- **Base has no USDT.** The only USDT on Base (`0xfde4…9bb2`) is bridged, not issued by Tether.
+
+### 9.4 A payment in flight is not expired
+
+Before this change, the sweeper simply timed out a crypto order after 35 minutes. A transfer that confirmed later had paid the organizer for an order that no longer existed. That payment was bound to the dead order's id, so a new order could not claim it either.
+
+How it works now:
+1. **The buyer's browser reports the transaction.** As soon as the transaction is broadcast, the browser calls `POST /tickets/report_crypto_tx {ticket_item_id, txhash}`. This stores the hash in `provider_ref` and extends the reservation to at least 15 minutes. It marks nothing as paid.
+2. **The chain is checked before the order is closed.** `Ticketing::CryptoPaymentCheck` runs first in the sweeper, in event cancellation (`PaymentClosure`), and when the buyer cancels:
+
+   | Result | When | What happens |
+   |---|---|---|
+   | `:paid` | The transaction verifies. | The order is confirmed. The hash moves to `txhash`. |
+   | `:pending` | The transaction exists but is not mined yet, or the node could not be reached. | The order stays open. This lasts at most `MAX_WAIT` (2 hours) after the order was placed. |
+   | `:none` | Nothing was reported, the transaction is unknown or reverted, or it does not pay this order. | The order closes as before. |
+3. **Event cancellation no longer hangs on crypto orders.** Pending crypto orders used to return `:unresolved` forever, so an event with one never finished cancelling.
+
+A reported hash that turns out to be fake holds the seat for 15 minutes, no longer than an unpaid order already does.
+
+### 9.5 Still open
+
+- **No real wallet payment has been made since these changes,** on any chain.
+- **Many accounts can hold inventory.** Each account can hold one unit per ticket for 35 minutes. This needs a product rule.
+- **Some old crypto orders are still pending.** As of 2026-12-05, sola.day has 168 crypto orders created between 2024-08 and 2026-07 that are `pending` with no `reserved_until`. The sweeper never touches them. They do not freeze any wallet (§9.1), because that check looks only at orders whose reservation is still running. Whether to close them is undecided.
+- **The co-host rule is enforced only by the API.** The ticket form does not hide the wallet fields from co-hosts, so they see the API's error when they save.
