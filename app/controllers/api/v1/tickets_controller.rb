@@ -77,7 +77,7 @@ class Api::V1::TicketsController < Api::BaseController
 
   # GET /api/v1/tickets/list_group_ticket_types?group_id=
   def list_group_ticket_types
-    group = Group.find_by(id: params[:group_id]) || Group.find_by(name: params[:group_id]) || Group.find_by(nickname: params[:group_id])
+    group = group_by_handle(params[:group_id])
     return render_not_found unless group
 
     render json: TicketBlueprint.render(group.tickets)
@@ -269,9 +269,7 @@ class Api::V1::TicketsController < Api::BaseController
 
   # POST /api/v1/tickets/verify_payment
   def verify_payment
-    ticket_item = TicketItem.find_by(id: params[:ticket_item_id])
-    return render_error("ticket_item not found") unless ticket_item
-    return render_error("not authorized", status: :forbidden) unless ticket_item.user_id == current_user.id
+    ticket_item = own_ticket_item or return
 
     if ticket_item.status == "succeeded"
       return render json: { participant: ParticipantBlueprint.render_as_hash(ticket_item.participant), ticket_item: TicketItemBlueprint.render_as_hash(ticket_item) }
@@ -300,9 +298,7 @@ class Api::V1::TicketsController < Api::BaseController
   # before expiring it), instead of expiring under a payment already sent.
   # Only a hint: nothing is marked paid until the transaction verifies.
   def report_crypto_tx
-    ticket_item = TicketItem.find_by(id: params[:ticket_item_id])
-    return render_error("ticket_item not found") unless ticket_item
-    return render_error("not authorized", status: :forbidden) unless ticket_item.user_id == current_user.id
+    ticket_item = own_ticket_item or return
     return render_error("ticket_item is not a crypto order") unless ticket_item.payment_provider == "evm"
     return render json: { result: "ok" } unless ticket_item.status == "pending"
 
@@ -383,9 +379,7 @@ class Api::V1::TicketsController < Api::BaseController
   def checkout_session
     return render_not_found unless stripe_enabled?
 
-    ticket_item = TicketItem.find_by(id: params[:ticket_item_id])
-    return render_error("ticket_item not found") unless ticket_item
-    return render_error("not authorized", status: :forbidden) unless ticket_item.user_id == current_user.id
+    ticket_item = own_ticket_item or return
     return render_error("ticket_item is not for stripe") unless ticket_item.payment_provider == "stripe"
     return render_error("ticket_item is not pending") unless ticket_item.status == "pending"
     return unless approved_for_payment?(ticket_item)
@@ -450,9 +444,7 @@ class Api::V1::TicketsController < Api::BaseController
   def wechat_prepay
     return render_not_found unless wechat_pay_enabled?
 
-    ticket_item = TicketItem.find_by(id: params[:ticket_item_id])
-    return render_error("ticket_item not found") unless ticket_item
-    return render_error("not authorized", status: :forbidden) unless ticket_item.user_id == current_user.id
+    ticket_item = own_ticket_item or return
     return render_error("ticket_item is not for wechat") unless ticket_item.payment_provider == "wechat"
     return render_error("ticket_item is not pending") unless ticket_item.status == "pending"
     return unless approved_for_payment?(ticket_item)
@@ -487,9 +479,7 @@ class Api::V1::TicketsController < Api::BaseController
   def wechat_cashier
     return render_not_found unless wechat_pay_enabled? && WechatCashier.enabled?
 
-    ticket_item = TicketItem.find_by(id: params[:ticket_item_id])
-    return render_error("ticket_item not found") unless ticket_item
-    return render_error("not authorized", status: :forbidden) unless ticket_item.user_id == current_user.id
+    ticket_item = own_ticket_item or return
     return render_error("ticket_item is not for wechat") unless ticket_item.payment_provider == "wechat"
     return render_error("ticket_item is not pending") unless ticket_item.status == "pending"
     return unless approved_for_payment?(ticket_item)
@@ -607,6 +597,14 @@ class Api::V1::TicketsController < Api::BaseController
     render_error("a refund for this order is already in progress")
   end
 
+  # POST /api/v1/tickets/invite_group_passes — add_group_ticket_item, then
+  # email the recipient about the passes.
+  def invite_group_passes
+    return render_error("select at least one group pass") unless params.key?(:ticket_ids)
+
+    add_group_ticket_item(send_invite_email: true)
+  end
+
   # POST /api/v1/tickets/add_group_ticket_item
   #
   # Manager grants a group ticket to an email address. A matching account gets
@@ -614,15 +612,8 @@ class Api::V1::TicketsController < Api::BaseController
   # GroupInvite (ticket_id set) that auto-accepts — see
   # GroupInvite#auto_accept_ticket_invites_for — the moment that email is
   # verified via signup/bind/trusted_signin.
-  def invite_group_passes
-    return render_error("select at least one group pass") unless params.key?(:ticket_ids)
-
-    add_group_ticket_item(send_invite_email: true)
-  end
-
   def add_group_ticket_item(send_invite_email: false)
-    group_key = params[:group_id]
-    group = Group.find_by(id: group_key) || Group.find_by(name: group_key) || Group.find_by(nickname: group_key)
+    group = group_by_handle(params[:group_id])
     return render_not_found unless group
     authorize group, :manage?, policy_class: GroupPolicy
 
@@ -964,7 +955,7 @@ class Api::V1::TicketsController < Api::BaseController
   end
 
   def set_ticket
-    @ticket = @event ? Ticket.find_by(id: params[:ticket_id], event_id: @event.id) : nil
+    @ticket = Ticket.find_by(id: params[:ticket_id], event_id: @event.id)
   end
 
   # The miniprogram merchant issues wechat_mini_openid. Every other app id
@@ -975,6 +966,22 @@ class Api::V1::TicketsController < Api::BaseController
     else
       current_user.wechat_openid
     end
+  end
+
+  # The caller's own order named by ?ticket_item_id, or nil once the refusal
+  # has been rendered.
+  def own_ticket_item
+    ticket_item = TicketItem.find_by(id: params[:ticket_item_id])
+    return ticket_item if ticket_item && ticket_item.user_id == current_user.id
+
+    ticket_item ? render_error("not authorized", status: :forbidden) : render_error("ticket_item not found")
+    nil
+  end
+
+  # A group by id, handle or nickname — the forms the group-pass endpoints
+  # have always accepted.
+  def group_by_handle(key)
+    Group.find_by(id: key) || Group.find_by(name: key) || Group.find_by(nickname: key)
   end
 
   def event_manager?(event_id)
