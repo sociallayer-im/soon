@@ -199,7 +199,16 @@ class Api::BaseController < ActionController::API
   end
 
   def cache_when_anonymous!(max_age:)
+    # The edge cache in front of the API keys on the URL plus Vary. Without
+    # Authorization in Vary it handed the stored anonymous copy to signed-in
+    # callers too, so they lost their viewer fields (current_membership,
+    # is_attending, ...) — a group manager saw no edit button. Set on every
+    # response, signed-in ones included: the stored copy's Vary is what the
+    # cache checks.
+    vary = response.headers["Vary"].to_s.split(",").map(&:strip).reject(&:empty?)
+    response.headers["Vary"] = (vary | [ "Authorization" ]).join(", ")
     return if current_user
+
     response.headers["Cache-Control"] = "public, max-age=#{max_age}"
   end
 

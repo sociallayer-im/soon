@@ -1260,4 +1260,26 @@ class Api::V1::EventsControllerTest < ActionDispatch::IntegrationTest
     assert_equal ["New speaker"], event.event_roles.pluck(:display_name)
   end
 
+
+  # The edit button comes from the API's own rule, not one each client
+  # rebuilds from memberships and roles (which missed group managers once
+  # the group detail lost its roster, and never knew group_host).
+  test "event detail tells the viewer whether they may edit it" do
+    owner = create_user
+    group = create_group(owner: owner)
+    event = create_event(group: group, owner: create_user)
+    manager = create_user
+    create_membership(group: group, user: manager, role: "manager")
+    host = create_user
+    create_event_role(event: event, item: host, role: "group_host")
+    stranger = create_user
+
+    { owner => true, manager => true, host => true, stranger => false }.each do |user, expected|
+      get "/api/v1/events/#{event.id}", params: { include_participants: false }, headers: auth_headers(user)
+      assert_response :success
+      assert_equal expected, json_response["can_edit"], user.name
+    end
+    get "/api/v1/events/#{event.id}"
+    assert_equal false, json_response["can_edit"]
+  end
 end
