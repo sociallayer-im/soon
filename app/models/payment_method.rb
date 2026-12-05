@@ -45,7 +45,8 @@ class PaymentMethod < ApplicationRecord
     "ethereum" => { "USDT" => "0xdAC17F958D2ee523a2206206994597C13D831ec7", "USDC" => "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48" },
     "polygon"  => { "USDT" => "0xc2132D05D31c914a87C6611C10748AEb04B58e8F", "USDC" => "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174" },
     "optimism" => { "USDT" => "0x94b008aa00579c1307b0ef2c499ad98a8ce58e58", "USDC" => "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85" },
-    "arbitrum" => { "USDT" => "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9" },
+    # USDC here is Circle's native token, not the bridged USDC.e.
+    "arbitrum" => { "USDT" => "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9", "USDC" => "0xaf88d065e77c8cC2239327C5EDb3A432268e5831" },
     "base"     => { "USDC" => "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" }
   }.tap { |t| t["op"] = t["optimism"]; t["arb"] = t["arbitrum"] }.freeze
 
