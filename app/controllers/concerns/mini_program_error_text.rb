@@ -57,6 +57,10 @@ module MiniProgramErrorText
     "the collecting account is no longer available" => "原收款账户不可用，请联系平台处理",
     "order has no captured payment reference" => "订单缺少支付凭证，无法退款",
     "only card and WeChat orders can be refunded here" => "仅银行卡和微信支付订单可在此退款",
+    "this group's WeChat Pay balance has already been withdrawn and cannot cover the refund" =>
+      "该社群的微信支付余额已被提现，不足以支付这笔退款，待有新的微信支付收入后可再次退款",
+    "refund amount is too small to cover the service fee" => "退款金额过小，不足以扣除服务费",
+    "no withdrawable balance" => "暂无可提现余额（活动收入在活动结束后才可提现）",
     "Forbidden" => "你暂无权限执行此操作",
     "not authorized" => "你暂无权限执行此操作"
   }.freeze

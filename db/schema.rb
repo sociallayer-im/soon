@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_04_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_05_100000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -954,6 +954,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_120000) do
     t.datetime "updated_at", null: false
     t.string "venue_tag_list", default: [], array: true
     t.string "venue_union", array: true
+    t.string "wechat_refund_fee_mode", default: "organizer", null: false, comment: "none | organizer | buyer — who bears the service fee on a WeChat Pay refund"
     t.index ["browse_city", "discovery_active_at", "id"], name: "idx_groups_discovery_city_activity", order: { discovery_active_at: "DESC NULLS LAST", id: :desc }, where: "((active = true) AND ((review_status)::text = 'approved'::text))"
     t.index ["city"], name: "index_groups_on_city"
     t.index ["custom_domain"], name: "index_groups_on_custom_domain", unique: true, where: "(custom_domain IS NOT NULL)"
@@ -1451,6 +1452,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_04_120000) do
     t.boolean "dispatch_recoverable", default: false, null: false
     t.datetime "dispatch_started_at"
     t.text "error"
+    t.integer "fee_amount", default: 0, null: false, comment: "minor units of service fee kept on this refund"
+    t.string "fee_bearer", comment: "organizer | buyer — who that fee was charged to; null when none was kept"
     t.boolean "full_refund", default: true, null: false, comment: "full refunds release the seat; partial move money only"
     t.string "provider_ref", comment: "Stripe re_… id"
     t.string "reason"

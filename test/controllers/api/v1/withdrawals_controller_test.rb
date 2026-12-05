@@ -10,6 +10,8 @@ class Api::V1::WithdrawalsControllerTest < ActionDispatch::IntegrationTest
     create_membership(user: @manager, group: @group, role: "manager")
     @event = create_event(group: @group, owner: @owner)
     @ticket = create_ticket(event: @event, quantity: 10)
+    # Ended: an event's WeChat revenue is only withdrawable once it is over.
+    @event.update_columns(start_time: 2.days.ago, end_time: 1.day.ago)
     @buyer = create_user
     TicketItem.create!(ticket: @ticket, event: @event, user: @buyer, ticket_type: "event",
       status: "succeeded", amount: 10_000, currency: "cny", payment_provider: "wechat")
@@ -22,6 +24,9 @@ class Api::V1::WithdrawalsControllerTest < ActionDispatch::IntegrationTest
 
   test "one application per Shanghai calendar week including rejected requests" do
     Time.use_zone("Asia/Shanghai") do
+      # Over before the dates this test travels to: revenue is only
+      # withdrawable once its event has ended.
+      @event.update_columns(start_time: Time.zone.parse("2026-11-01 10:00"), end_time: Time.zone.parse("2026-11-01 12:00"))
       travel_to Time.zone.parse("2026-11-05 12:00") do
         @group.withdrawals.create!(user: @owner, amount: 100, currency: "cny", status: "rejected",
           bank_name: "Bank", bank_account_number: "123", bank_account_name: "Owner")

@@ -8,7 +8,9 @@ class Api::V1::AdminWithdrawalsControllerTest < ActionDispatch::IntegrationTest
     @owner = create_user
     @group = create_group(owner: @owner)
     event = create_event(group: @group, owner: @owner)
-    TicketItem.create!(ticket: create_ticket(event: event), event: event, user: create_user, ticket_type: "event", status: "succeeded", amount: 100_000, currency: "cny", payment_provider: "wechat")
+    # The revenue the request draws on, for an event that has ended.
+    @order = TicketItem.create!(ticket: create_ticket(event: event), event: event, user: create_user, ticket_type: "event", status: "succeeded", amount: 100_000, currency: "cny", payment_provider: "wechat")
+    event.update_columns(start_time: 2.days.ago, end_time: 1.day.ago)
     @withdrawal = Withdrawal.create!(group: @group, user: @owner, amount: 9_600, currency: "cny",
       status: "pending", bank_name: "Test Bank", bank_account_number: "1234", bank_account_name: "Owner Name")
   end
@@ -177,5 +179,17 @@ class Api::V1::AdminWithdrawalsControllerTest < ActionDispatch::IntegrationTest
       patch "/api/v1/admin/withdrawals/#{@withdrawal.id}", params: { status: "rejected" }, headers: auth_headers(@admin)
     end
     assert_response :unprocessable_entity
+  end
+
+  test "a withdrawal the group's balance no longer covers cannot be marked settled, only rejected" do
+    # The order behind the request was refunded after it was made.
+    Refund.create!(ticket_item: @order, requested_by: @owner, amount: 100_000, status: "succeeded")
+    @order.update_columns(status: "refunded")
+    patch "/api/v1/admin/withdrawals/#{@withdrawal.id}", params: { status: "completed" }, headers: auth_headers(@admin)
+    assert_response :unprocessable_entity
+    assert_equal "pending", @withdrawal.reload.status
+
+    patch "/api/v1/admin/withdrawals/#{@withdrawal.id}", params: { status: "rejected" }, headers: auth_headers(@admin)
+    assert_response :success
   end
 end

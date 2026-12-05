@@ -30,7 +30,9 @@ class Api::V1::AdminWithdrawalsController < Api::BaseController
       @withdrawal.with_lock do
         if @withdrawal.status != "pending"
           { error: "only a pending withdrawal can be settled or rejected" }
-        elsif params[:status] == "completed" && Withdrawal.wechat_net_amount(@withdrawal.group) * Withdrawal::NET_NUM / Withdrawal::NET_DEN < Withdrawal.withdrawn_amount(@withdrawal.group)
+        # Refunds (and the fees kept on them) since the request was made may
+        # have taken the money it asked for.
+        elsif params[:status] == "completed" && Withdrawal.unclaimed_funds(@withdrawal.group, currency: @withdrawal.currency) < 0
           { error: "可结算余额不足，存在退款或余额变更，请重新核对并拒绝原申请后重新申请" }
         else
           attrs = { status: params[:status], processed_by: current_user, processed_at: Time.current }

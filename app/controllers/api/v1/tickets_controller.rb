@@ -538,7 +538,9 @@ class Api::V1::TicketsController < Api::BaseController
       if refunds.exists?(self_service: true, status: "pending")
         return render_error("a refund for this order is already in progress")
       end
-      remaining = ticket_item.amount.to_i - refunds.where(status: %w[pending succeeded]).sum(:amount)
+      # `amount` here is how much of the ORDER is being refunded. What the
+      # buyer is actually sent can be less — see Ticketing::RefundTerms.
+      remaining = ticket_item.amount.to_i - refunds.where(status: %w[pending succeeded]).sum(Arel.sql(Refund::COVERED_SQL))
       # Approving an attendee's refund application (Surf mini program) refunds
       # whatever is left, whatever amount the client sent.
       application = nil
@@ -551,8 +553,28 @@ class Api::V1::TicketsController < Api::BaseController
       amount = !self_service && !application && params[:amount].present? ? params[:amount].to_i : remaining
       return render_error("invalid refund amount") unless amount.positive? && amount <= remaining
 
+      terms = Ticketing::RefundTerms.for(ticket_item, covered: amount)
+      return render_error("refund amount is too small to cover the service fee") unless terms.payout.positive?
+
+      # A WeChat refund is paid out of the platform's pooled account. If the
+      # group has already withdrawn the money it would be paid with other
+      # groups' takings, so it is refused instead. The group row is locked so
+      # this cannot interleave with a withdrawal request for the same pool.
+      # The fee itself is not part of the test: failing to collect it costs
+      # the platform nothing it has to pay out.
+      if ticket_item.payment_provider == "wechat" && (pool = Ticketing::RefundTerms.group_for(ticket_item))
+        pool.lock!
+        needed = amount * Withdrawal::NET_NUM / Withdrawal::NET_DEN
+        if Withdrawal.unclaimed_funds(pool, currency: ticket_item.currency || "cny") < needed
+          return render json: { code: "INSUFFICIENT_GROUP_BALANCE",
+            error: mini_program_text("this group's WeChat Pay balance has already been withdrawn and cannot cover the refund") },
+            status: :unprocessable_entity
+        end
+      end
+
       refund = refunds.create!(
-        requested_by: current_user, amount: amount, self_service: self_service, dispatch_recoverable: true,
+        requested_by: current_user, amount: terms.payout, fee_amount: terms.fee, fee_bearer: terms.bearer,
+        self_service: self_service, dispatch_recoverable: true,
         currency: ticket_item.currency || (ticket_item.payment_provider == "wechat" ? "cny" : "usd"),
         full_refund: amount == remaining, reason: self_service ? nil : params[:reason].presence
       )
@@ -562,6 +584,7 @@ class Api::V1::TicketsController < Api::BaseController
       ticket_item.record_activity!("refund_requested", source: "api", actor: current_user,
         reason: refund.reason, refund_id: refund.id, amount: refund.amount,
         currency: refund.currency, full_refund: refund.full_refund,
+        fee_amount: refund.fee_amount, fee_bearer: refund.fee_bearer,
         self_service: self_service, deadline: eligibility&.fetch(:deadline))
       refund
     end
@@ -576,6 +599,7 @@ class Api::V1::TicketsController < Api::BaseController
     end
 
     render json: { result: "ok", refund_id: refund.id, status: refund.reload.status,
+      amount: refund.amount, fee_amount: refund.fee_amount, fee_bearer: refund.fee_bearer,
       awaiting_confirmation: result == :uncertain }
   rescue ActiveRecord::RecordNotUnique
     render_error("a refund for this order is already in progress")
@@ -786,7 +810,10 @@ class Api::V1::TicketsController < Api::BaseController
     return if item.event.cancellation_started?
 
     refunds = item.refunds.to_a
-    remaining = item.amount.to_i - refunds.select { |refund| refund.status == "succeeded" }.sum(&:amount)
+    remaining = item.amount.to_i - refunds.select { |refund| refund.status == "succeeded" }.sum(&:covered_amount)
+    # What the buyer would actually be sent, and the service fee kept from it
+    # when this group's rule puts that fee on the buyer.
+    terms = Ticketing::RefundTerms.for(item, covered: [ remaining, 0 ].max)
     status = if refunds.any? { |refund| refund.status == "pending" }
       "pending"
     elsif Time.current >= deadline
@@ -798,7 +825,8 @@ class Api::V1::TicketsController < Api::BaseController
       "unavailable"
     end
     { status: status, deadline: deadline, timezone: deadline.time_zone.tzinfo.name,
-      amount: remaining, currency: item.currency || (item.payment_provider == "wechat" ? "cny" : "usd"),
+      amount: terms.payout, currency: item.currency || (item.payment_provider == "wechat" ? "cny" : "usd"),
+      fee_amount: terms.bearer == "buyer" ? terms.fee : 0, fee_percent: Ticketing::RefundTerms.fee_percent,
       payment_provider: item.payment_provider }
   end
   private :fiat_refund_enabled?, :self_service_cancellation
