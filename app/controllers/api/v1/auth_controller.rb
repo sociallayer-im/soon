@@ -367,13 +367,6 @@ class Api::V1::AuthController < Api::BaseController
     !User.where(wechat_unionid: unionid).where.not(id: user.id).exists?
   end
 
-  def next_token_ok?
-    secret = ENV["NEXT_TOKEN"]
-    # An unset NEXT_TOKEN must not authorize anyone — secure_compare("", "") is
-    # true, so the blank case is guarded explicitly.
-    secret.present? && ActiveSupport::SecurityUtils.secure_compare(params[:next_token].to_s, secret)
-  end
-
   # Resolves the WeChat identity the frontend just verified to an account.
   #
   # unionid wins when we have it: it is the same person across every app under

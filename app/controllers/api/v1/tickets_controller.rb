@@ -338,12 +338,7 @@ class Api::V1::TicketsController < Api::BaseController
 
   # POST /api/v1/tickets/set_payment_status  (webhook-style, shared-secret auth)
   def set_payment_status
-    token = ENV["NEXT_TOKEN"].to_s
-    # An unset NEXT_TOKEN must not authorize anyone — secure_compare("", "") is
-    # true, so guard the blank case explicitly rather than relying on the compare.
-    if token.blank? || !ActiveSupport::SecurityUtils.secure_compare(params[:next_token].to_s, token)
-      return render_error("invalid next token", status: :forbidden)
-    end
+    return render_error("invalid next token", status: :forbidden) unless next_token_ok?
 
     ticket_item = find_ticket_item_by_order
     return render_error("ticket_item not found") unless ticket_item
