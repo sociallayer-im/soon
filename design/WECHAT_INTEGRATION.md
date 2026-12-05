@@ -819,3 +819,25 @@ Net::HTTP.start(host, port, use_ssl: true)   # p_addr 默认 :ENV
 上线后对真实接口复验:空 body(不存在的订单号)和有内容的 body(真实已付订单)
 都读得回来——退款那个 500 是读**非空**响应时炸的,只测空响应证明不了什么。
 随后的真实退款返回 200,微信侧 `query_order` 返回 `REFUND`,两边对上。
+
+## 6. 托管收银页：未备案域名上的 JSAPI 支付（2026-12-05）
+
+sola.day 没有 ICP 备案，无法登记为公众号“网页授权域名”或商户“JSAPI 支付授权目录”。为了仍然只用 JSAPI 支付，付款这一步放在 soda.fan 的收银页 `/wechat-pay` 完成。soda.fan 已经登记了这两项，支付授权目录是根目录。订单、商户配置、支付回调和退款仍然全部留在 sola.day 自己的 API 和数据库。
+
+流程：
+1. sola.day 买家下单后调用 `POST /tickets/:id/wechat_cashier`，拿到 `WECHAT_CASHIER_URL?t=<令牌>`。令牌由 `WechatCashier` 签发，有效期 10 分钟，绑定订单和买家。
+2. 买家在微信内直接跳转过去；在其他浏览器里，页面把这个链接显示成二维码，用微信扫码打开。
+3. 收银页先跳 `/api/wechat/cashier` 做静默授权（`snsapi_base`），回调到 `/wechat-pay` 拿到 `code`。
+4. 收银页把令牌和 `code` 发到 `POST <WECHAT_CASHIER_API>/api/v1/wechat_cashier/prepay`。sola.day 后端用公众号 AppSecret 把 code 换成 openid（`WechatOauthCode`），再按与站内结账相同的逻辑下单（`WechatPrepay`），返回支付参数和返回地址。
+5. 收银页调起微信支付，完成后跳回 sola.day 活动页 `?payment=success&ticket_item=…`，由 `PaymentReturn` 轮询，等待服务器确认。
+
+安全要点：
+- 买家的登录令牌不会离开 sola.day。收银页只持有一次性的签名令牌。
+- openid 由 sola.day 后端用 AppSecret 自己兑换，所以两个站点之间不需要共享密钥。
+- 返回地址由后端生成，不取请求参数。
+- 换到的 openid 只用于这一笔订单，不写进用户账户。
+
+配置：
+- sola-api：`WECHAT_PAY_ENABLED=true`、`WECHAT_CASHIER_URL=https://soda.fan/wechat-pay`、`WECHAT_OA_APP_ID`、`WECHAT_OA_APP_SECRET`。公众号必须是商户绑定的那一个，并按 §5 导入商户配置（`wechat_pay:install`）。
+- sola-web 构建：`NEXT_PUBLIC_WECHAT_PAY_ENABLED=true`、`NEXT_PUBLIC_WECHAT_CASHIER=true`。
+- soda-web 构建：`NEXT_PUBLIC_WECHAT_CASHIER_API=https://api.sola.day`。运行时环境里已有 `WECHAT_APP_ID`。

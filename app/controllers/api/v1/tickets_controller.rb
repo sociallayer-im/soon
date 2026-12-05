@@ -432,35 +432,32 @@ class Api::V1::TicketsController < Api::BaseController
       return render json: { error: "wechat openid required", code: "OPENID_REQUIRED" }, status: :unprocessable_entity
     end
 
-    prepay_id = nil
-    stale = false
-    ticket_item.with_lock do
-      if ticket_item.status != "pending" || ticket_item.event.cancellation_started?
-        stale = true
-        next
-      end
-
-      return unless approved_for_payment?(ticket_item)
-
-      prepay_id = WechatPayGateway.create_jsapi_order(setting, ticket_item, payer_openid: openid)
-      # Hold the seat until just past the point WeChat will still accept
-      # payment, so the sweeper is never the thing that expires a payable order.
-      # A second prepay on the same order is a retry — the buyer closed the
-      # sheet and came back. It changes no status, so this row is the only
-      # place it is ever visible.
-      ticket_item.record_activity!(
-        ticket_item.provider_ref.present? ? "payment_retried" : "prepay_created",
-        source: "api", actor: current_user, prepay_id: prepay_id, previous_ref: ticket_item.provider_ref,
-        credential_version: setting.credential_version
-      )
-      ticket_item.update!(provider_ref: prepay_id, credential_version: setting.credential_version,
-        reserved_until: WechatPayGateway::ORDER_TTL.from_now + 2.minutes)
-    end
-    return render_error("ticket_item is no longer payable") if stale
-
+    prepay_id = WechatPrepay.call(ticket_item, setting, openid: openid, actor: current_user)
     render json: { result: "ok", pay_params: WechatPayGateway.pay_params(setting, prepay_id) }
+  rescue WechatPrepay::Refused => e
+    render_error(e.message, status: e.status)
   rescue WechatPayGateway::Error => e
     render_error("wechat pay error: #{e.message}")
+  end
+
+  # POST /api/v1/tickets/:ticket_item_id/wechat_cashier
+  #
+  # For a deployment whose own domain is not registered with the WeChat
+  # official account (sola.day): hands the buyer a short-lived link to the
+  # hosted JSAPI cashier (WECHAT_CASHIER_URL, on soda.fan), which obtains the
+  # openid there and pays through WechatCashierController. Opened directly
+  # inside WeChat, or shown as a QR code to scan with WeChat.
+  def wechat_cashier
+    return render_not_found unless wechat_pay_enabled? && WechatCashier.enabled?
+
+    ticket_item = TicketItem.find_by(id: params[:ticket_item_id])
+    return render_error("ticket_item not found") unless ticket_item
+    return render_error("not authorized", status: :forbidden) unless ticket_item.user_id == current_user.id
+    return render_error("ticket_item is not for wechat") unless ticket_item.payment_provider == "wechat"
+    return render_error("ticket_item is not pending") unless ticket_item.status == "pending"
+    return unless approved_for_payment?(ticket_item)
+
+    render json: { cashier_url: WechatCashier.url_for(ticket_item), expires_in: WechatCashier::TTL.to_i }
   end
 
   # POST /api/v1/tickets/:ticket_item_id/self_service_cancel
@@ -1084,19 +1081,10 @@ class Api::V1::TicketsController < Api::BaseController
   # is the shared gate the three payment endpoints (checkout_session,
   # wechat_prepay, verify_payment) all call before moving money.
   def approved_for_payment?(ticket_item)
-    if ticket_item.event && !EventPolicy.new(current_user, ticket_item.event).private_track_access?
-      render_error("a group pass valid for this private track is required", status: :forbidden)
-      return false
-    end
+    message, status = WechatPrepay.payment_block(ticket_item, current_user)
+    return true unless message
 
-    participant = ticket_item.participant
-    if participant&.status == "declined" || participant&.status == "cancelled"
-      render_error("registration is no longer active")
-      return false
-    end
-    return true unless participant&.status == "pending"
-
-    render_error("registration is awaiting approval — payment is not available until then")
+    render_error(message, status: status)
     false
   end
 

@@ -427,6 +427,8 @@ Rails.application.routes.draw do
       # Signed per-setting webhook receiver (provisioned by StripeGateway).
       post "webhooks/stripe/:stripe_setting_id", to: "stripe_webhooks#create"
       post "tickets/wechat_prepay",           to: "tickets#wechat_prepay"
+      post "tickets/:ticket_item_id/wechat_cashier", to: "tickets#wechat_cashier"
+      post "wechat_cashier/prepay",          to: "wechat_cashier#prepay"
       # WeChat Pay callbacks — payment and refund both land here and are told
       # apart by event_type. The URL is what we send as notify_url, so it must
       # stay stable: WeChat retries against it for 24 hours.
