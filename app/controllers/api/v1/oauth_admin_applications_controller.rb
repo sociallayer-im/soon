@@ -50,8 +50,4 @@ class Api::V1::OauthAdminApplicationsController < Api::BaseController
   def application
     @application ||= OauthApplication.find(params[:id])
   end
-
-  def require_platform_admin!
-    render json: { error: "Forbidden" }, status: :forbidden unless current_user&.platform_admin?
-  end
 end
