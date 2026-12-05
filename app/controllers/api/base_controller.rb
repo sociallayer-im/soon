@@ -161,6 +161,15 @@ class Api::BaseController < ActionController::API
 
   attr_reader :oauth_token
 
+  # The shared secret the frontend server sends as ?next_token when it asserts
+  # something only it can know (a WeChat identity, a payment status).
+  def next_token_ok?
+    secret = ENV["NEXT_TOKEN"]
+    # An unset NEXT_TOKEN must not authorize anyone — secure_compare("", "") is
+    # true, so the blank case is guarded explicitly.
+    secret.present? && ActiveSupport::SecurityUtils.secure_compare(params[:next_token].to_s, secret)
+  end
+
   def bearer_token
     request.headers["Authorization"]&.split(" ")&.last
   end
