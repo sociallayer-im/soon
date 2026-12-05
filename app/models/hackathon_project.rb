@@ -33,7 +33,6 @@ class HackathonProject < ApplicationRecord
   validate  :links_are_http
   validate  :tags_are_short
 
-  scope :alive,     -> { not_flagged }
   scope :submitted, -> { where.not(submitted_at: nil) }
   scope :drafts,    -> { where(submitted_at: nil) }
 
