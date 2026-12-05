@@ -16,10 +16,4 @@ module Starrable
   def refresh_stars_count!
     update_columns(stars_count: star_scope.count, updated_at: Time.current)
   end
-
-  def starred_by?(user)
-    return false if user.nil?
-
-    star_scope.exists?(user_id: user.id)
-  end
 end

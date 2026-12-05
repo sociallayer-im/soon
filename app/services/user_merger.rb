@@ -14,20 +14,6 @@
 # over without the model. If `from` ever has rows there, `from.destroy!` will
 # raise ActiveRecord::InvalidForeignKey. Revisit once federation lands on main.
 class UserMerger
-  # Tables where a duplicate (from, into) row would collide with a DB-level
-  # uniqueness constraint once repointed — these need per-row dedup instead of
-  # a blind UPDATE. Value is the column(s), besides user_id, that make up the
-  # unique key.
-  DEDUPE_ASSOCIATIONS = {
-    memberships: [ :group_id ],
-    participants: [ :event_id ],
-    track_roles: [ :track_id ],
-    form_submissions: [ :form_id ],
-    # Both accounts can already be in the same team, so a blind repoint would
-    # hit the unique index on [team_id, user_id].
-    team_memberships: [ :team_id ]
-  }.freeze
-
   # Straight FK repoints — no uniqueness risk on these tables.
   REPOINT_OWNER_ID = %w[events markers venues].freeze
 
@@ -165,6 +151,8 @@ class UserMerger
     Conversation.where(created_by_id: @from.id).update_all(created_by_id: @into.id)
   end
 
+  # For tables unique on (user_id, scope_column): a row `into` already has is
+  # dropped rather than repointed, or the UPDATE would hit the index.
   def dedupe_and_repoint(table, scope_column)
     klass = table.to_s.classify.constantize
     klass.where(user_id: @from.id).find_each do |row|

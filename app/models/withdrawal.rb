@@ -133,12 +133,6 @@ class Withdrawal < ApplicationRecord
     position(group, currency: currency)[:net] - withdrawn_amount(group, currency: currency)
   end
 
-  # Kept for callers that predate .position: gross minus refunds, before fees.
-  def self.wechat_net_amount(group, currency: "cny")
-    pos = position(group, currency: currency)
-    pos[:gross] - pos[:refunded] - pos[:refunding]
-  end
-
   def self.withdrawn_amount(group, currency: "cny")
     where(group: group, currency: currency, status: %w[pending completed]).sum(:amount)
   end

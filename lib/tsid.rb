@@ -28,28 +28,6 @@ module Tsid
         encode(integer)
       end
 
-      def generate_int()
-        timestamp_us = get_timestamp_us()
-        timestamp_us = ensure_monotonicity(timestamp_us)
-
-        integer = (timestamp_us << CLOCK_ID_BITS) | @clock_id
-        encode(integer)
-      end
-
-      # Parse a TSID string back to its components
-      def parse(tsid_str)
-        integer = decode(tsid_str)
-        timestamp_us = integer >> CLOCK_ID_BITS
-        clock_id = integer & ((1 << CLOCK_ID_BITS) - 1)
-
-        {
-          timestamp: Time.at(timestamp_us / 1_000_000.0),
-          timestamp_us: timestamp_us,
-          clock_id: clock_id,
-          integer: integer
-        }
-      end
-
       # Get microseconds since epoch, ensuring appropriate precision
       def get_timestamp_us(timestamp = nil)
         timestamp ||= Time.now
