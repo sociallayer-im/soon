@@ -52,4 +52,14 @@ class GroupMailer < ApplicationMailer
     @requester = @withdrawal.user
     mail(to: recipient, subject: "Withdrawal requested — #{@group.display_name}")
   end
+
+  # Tells the requesting manager their withdrawal was settled or rejected.
+  # See WithdrawalProcessedMailJob.
+  def withdrawal_processed(withdrawal_id:, recipient:)
+    @withdrawal = Withdrawal.find(withdrawal_id)
+    @group = @withdrawal.group
+    @settled = @withdrawal.status == "completed"
+    subject = @settled ? "Withdrawal settled" : "Withdrawal rejected"
+    mail(to: recipient, subject: "#{subject} — #{@group.display_name}")
+  end
 end

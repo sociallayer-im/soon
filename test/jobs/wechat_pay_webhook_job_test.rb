@@ -178,4 +178,18 @@ class WechatPayWebhookJobTest < ActiveSupport::TestCase
     assert_match "no wechat order", record.error
     assert_not_nil record.processed_at
   end
+
+  test "a callback fills in the transaction id on an order that was settled without one" do
+    item = create_order(status: "succeeded", paid_at: Time.current)
+    assert_nil item.txhash
+
+    record = deliver("TRANSACTION.SUCCESS", transaction(item, transaction_id: "4200009"))
+    assert_equal "4200009", item.reload.txhash
+    assert_nil record.error
+
+    # It never replaces one that is already there — that is the duplicate-payment case.
+    record = deliver("TRANSACTION.SUCCESS", transaction(item, transaction_id: "4200010"))
+    assert_equal "4200009", item.reload.txhash
+    assert_match "duplicate payment", record.error
+  end
 end

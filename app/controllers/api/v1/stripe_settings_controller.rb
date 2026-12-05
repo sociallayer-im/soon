@@ -2,7 +2,7 @@
 # Strictly own-rows-only; responses only ever carry the masked tail of a key.
 class Api::V1::StripeSettingsController < Api::BaseController
   before_action :require_stripe_enabled!
-  before_action :set_setting, only: %i[update destroy]
+  before_action :set_setting, only: %i[update destroy retry_webhook]
 
   # GET /api/v1/stripe_settings — the caller's keys, for settings + pickers
   def index
@@ -40,6 +40,26 @@ class Api::V1::StripeSettingsController < Api::BaseController
       StripeGateway.delete_webhook_endpoint(StripeSetting.find(@setting.id)) if key_changed
       validate_and_save(@setting, key_changed: key_changed)
     end
+  end
+
+  # POST /api/v1/stripe_settings/:id/retry_webhook
+  #
+  # A key saved without webhook permission runs on the sweeper alone, and
+  # buyers wait minutes for their ticket. Once the organizer has granted the
+  # permission in Stripe there was no way to pick it up short of removing the
+  # key — which is refused while it has orders. This tries the provisioning
+  # again; a no-op when the endpoint already exists.
+  def retry_webhook
+    @setting.with_lock do
+      if @setting.webhook_secret.blank?
+        endpoint_id, secret = StripeGateway.create_webhook_endpoint(@setting)
+        unless secret
+          return render_error("Stripe still refuses to create a webhook for this key — it needs write access to Webhook Endpoints")
+        end
+        @setting.update!(webhook_endpoint_id: endpoint_id, webhook_secret: secret)
+      end
+    end
+    render json: StripeSettingBlueprint.render(@setting)
   end
 
   # DELETE /api/v1/stripe_settings/:id
@@ -80,6 +100,16 @@ class Api::V1::StripeSettingsController < Api::BaseController
       rescue StripeGateway::InvalidKey => e
         return render_error("Stripe rejected this API key: #{e.message}")
       end
+      # One account, one key per mode. Two settings on the same account each
+      # register a webhook endpoint, Stripe sends every event to both, and
+      # whichever arrives first claims the event for ITS setting — so an order
+      # taken through the other key has its confirmation thrown away as a
+      # "setting mismatch" and the buyer waits for the sweeper.
+      twin = setting.account_id.present? && current_user.stripe_settings
+        .where(account_id: setting.account_id, mode: setting.mode).where.not(id: setting.id).first
+      if twin
+        return render_error("this Stripe account is already connected as \"#{twin.name}\" (#{twin.masked_key})")
+      end
     end
 
     return render_error(setting.errors.full_messages.join(", ")) unless setting.save
@@ -95,7 +125,8 @@ class Api::V1::StripeSettingsController < Api::BaseController
 
   def blocking_orders?(setting)
     TicketItem.where(stripe_setting_id: setting.id)
-              .where("status = 'pending' OR (status = 'succeeded' AND paid_at > ?)", REFUND_WINDOW.ago)
+              .where("status IN ('pending', 'disputed') OR " \
+                     "(status IN ('succeeded', 'partially_refunded') AND paid_at > ?)", REFUND_WINDOW.ago)
               .exists?
   end
 

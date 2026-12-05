@@ -306,7 +306,7 @@ class Api::V1::TicketsController < Api::BaseController
       return unless payment_proof_ok?(ticket_item, chain: ticket_item.chain, txhash: params[:txhash])
     end
 
-    ticket_item.confirm_payment!(txhash: params[:txhash], sender_address: params[:sender_address])
+    ticket_item.confirm_payment!(txhash: settled_txhash(ticket_item), sender_address: params[:sender_address])
     render json: { result: "ok", participant: ParticipantBlueprint.render_as_hash(ticket_item.participant), ticket_item: TicketItemBlueprint.render_as_hash(ticket_item) }
   end
 
@@ -525,7 +525,11 @@ class Api::V1::TicketsController < Api::BaseController
       unless %w[succeeded partially_refunded].include?(ticket_item.status)
         return render_error("ticket_item is not refundable (status: #{ticket_item.status})")
       end
-      return render_error("order has no captured payment reference") if ticket_item.txhash.blank?
+      # A WeChat refund can be addressed by our own order number, so only a
+      # card order needs the stored PaymentIntent.
+      if ticket_item.txhash.blank? && ticket_item.payment_provider != "wechat"
+        return render_error("order has no captured payment reference")
+      end
 
       setting = Ticketing::RefundDispatch.setting_for(ticket_item)
       return render_error("the collecting account is no longer available") unless setting
@@ -788,7 +792,7 @@ class Api::V1::TicketsController < Api::BaseController
     elsif Time.current >= deadline
       "deadline_passed"
     elsif item.amount.to_i.zero? ||
-        (remaining.positive? && fiat_refund_enabled?(item) && item.txhash.present?)
+        (remaining.positive? && fiat_refund_enabled?(item) && (item.txhash.present? || item.payment_provider == "wechat"))
       "available"
     else
       "unavailable"
@@ -1126,7 +1130,29 @@ class Api::V1::TicketsController < Api::BaseController
     order = WechatPayGateway.query_order(setting, ticket_item.id)
     return false unless order
 
-    order["trade_state"] == "SUCCESS" && order.dig("amount", "total").to_i >= ticket_item.amount.to_i
+    paid = order["trade_state"] == "SUCCESS" && order.dig("amount", "total").to_i >= ticket_item.amount.to_i
+    @wechat_transaction_id = order["transaction_id"].presence if paid
+    paid
+  end
+
+  # What goes into the order's txhash when verify_payment settles it. On a
+  # fiat rail that column is the provider's own payment reference — the thing
+  # a refund is addressed to — so it is never the client's to supply:
+  #
+  # - WeChat: the transaction_id from the query that just proved the payment.
+  #   This used to be dropped (and params[:txhash] stored instead), so an order
+  #   confirmed here before its callback landed had no reference at all, and
+  #   the callback, finding it already settled, never filled one in. Such an
+  #   order could not be refunded.
+  # - Stripe: the PaymentIntent already stored at checkout; a txhash sent by
+  #   the buyer must not overwrite it.
+  # - Crypto: the transaction hash the buyer sent and the chain confirmed.
+  def settled_txhash(ticket_item)
+    case ticket_item.chain
+    when "wechat" then @wechat_transaction_id
+    when "stripe" then nil
+    else params[:txhash]
+    end
   end
 
   # rsvp puts a participant into "pending" until a manager approves them
@@ -1234,7 +1260,12 @@ class Api::V1::TicketsController < Api::BaseController
   # but the group's managers can ever withdraw for — or worse, one whose
   # revenue nobody who touched it is authorized to see settled.
   def wechat_organizer_rejected?(event)
-    return false unless Array(ticket_params[:payment_methods_attributes]).any? { |pm| pm[:chain] == "wechat" }
+    # `chains` too: PaymentMethod#fiat_chain reads either, so a method sent as
+    # chains: ["wechat"] is a WeChat method that the chain-only test let past.
+    wechat = Array(ticket_params[:payment_methods_attributes]).any? do |pm|
+      pm[:chain] == "wechat" || Array(pm[:chains]).include?("wechat")
+    end
+    return false unless wechat
 
     group_role = ->(user_id) { event.group.memberships.exists?(user_id: user_id, role: %w[manager owner]) }
 

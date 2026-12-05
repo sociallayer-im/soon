@@ -407,6 +407,8 @@ Rails.application.routes.draw do
           # managed exclusively by their owner through the routes above.
           get :for_event
         end
+        # Second try at the webhook endpoint for a key saved without it.
+        member { post :retry_webhook }
       end
 
       # Present only when WECHAT_PAY_ENABLED (the controller 404s otherwise).

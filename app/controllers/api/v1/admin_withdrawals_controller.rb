@@ -40,6 +40,7 @@ class Api::V1::AdminWithdrawalsController < Api::BaseController
       end
     end
     if outcome[:ok]
+      WithdrawalProcessedMailJob.perform_later(withdrawal_id: @withdrawal.id)
       render json: WithdrawalBlueprint.render_as_hash(@withdrawal, view: :admin)
     else
       render_error(outcome[:error])

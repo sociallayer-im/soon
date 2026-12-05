@@ -24,6 +24,12 @@ class Withdrawal < ApplicationRecord
   validates :status, inclusion: { in: STATUSES }
   validates :amount, numericality: { only_integer: true, greater_than: 0 }
   validates :bank_name, :bank_account_number, :bank_account_name, presence: true
+  # An operator types this into a transfer by hand, so store what the bank
+  # expects rather than what was pasted: a card number copied as
+  # "6222 0000 1234" loses its spaces. Deliberately no format rule beyond
+  # that — managers also give non-bank accounts here (an Alipay login is an
+  # email or a phone number), and the operator, not a regex, is the judge.
+  before_validation :normalize_bank_details, on: :create
 
   # WeChat takes 1%, sola takes 3% of NET revenue (gross minus whatever was
   # refunded back to the buyer) — see WECHAT_MERCHANT_MATERIALS.md. Kept as
@@ -64,8 +70,16 @@ class Withdrawal < ApplicationRecord
   def self.wechat_net_amount(group, currency: "cny")
     items = wechat_ticket_items(group, currency: currency)
     gross = items.sum(:amount)
-    refunded = Refund.where(ticket_item_id: items.select(:id), status: %w[pending succeeded]).sum(:amount)
-    gross - refunded
+    gross - refund_amounts(items).values.sum
+  end
+
+  # Refunds against these orders, by status — succeeded AND pending. A pending
+  # refund has been sent to WeChat and will leave the merchant account within
+  # minutes; counting only settled ones let a manager refund an order and
+  # withdraw the same money before the refund landed.
+  def self.refund_amounts(items)
+    sums = Refund.where(ticket_item_id: items.select(:id), status: %w[succeeded pending]).group(:status).sum(:amount)
+    { "succeeded" => sums["succeeded"].to_i, "pending" => sums["pending"].to_i }
   end
 
   def self.withdrawn_amount(group, currency: "cny")
@@ -77,6 +91,37 @@ class Withdrawal < ApplicationRecord
   # money that has moved yet, so they don't belong in this total.
   def self.total_withdrawn(group, currency: "cny")
     where(group: group, currency: currency, status: "completed").sum(:amount)
+  end
+
+  # Everything a manager needs to check the number they are about to withdraw:
+  # what came in, what went back to buyers, what the fee was, and what has
+  # already been asked for or paid. `available_amount` is the same figure
+  # .available_balance returns — the rest explains it.
+  def self.breakdown(group, currency: "cny")
+    items = wechat_ticket_items(group, currency: currency)
+    gross = items.sum(:amount)
+    refunds = refund_amounts(items)
+    refunded = refunds["succeeded"]
+    net = gross - refunded - refunds["pending"]
+    after_fee = net * NET_NUM / NET_DEN
+    by_status = where(group: group, currency: currency, status: %w[pending completed]).group(:status).sum(:amount)
+    pending = by_status["pending"].to_i
+    completed = by_status["completed"].to_i
+    {
+      currency: currency,
+      gross_amount: gross,
+      refunded_amount: refunded,
+      refunding_amount: refunds["pending"],
+      fee_amount: net - after_fee,
+      fee_percent: 100 - NET_NUM * 100 / NET_DEN,
+      pending_amount: pending,
+      total_withdrawn: completed,
+      available_amount: [ after_fee - pending - completed, 0 ].max,
+      # Refunds that landed after the money had already been withdrawn. The
+      # platform paid those buyers from its own account; the group's next
+      # sales make it up before anything becomes withdrawable again.
+      overdrawn_amount: [ pending + completed - after_fee, 0 ].max
+    }
   end
 
   # What's left to withdraw right now: 96% of net WeChat revenue, minus
@@ -92,5 +137,15 @@ class Withdrawal < ApplicationRecord
   def self.available_balance(group, currency: "cny")
     net_total = wechat_net_amount(group, currency: currency) * NET_NUM / NET_DEN
     [ net_total - withdrawn_amount(group, currency: currency), 0 ].max
+  end
+
+  private
+
+  def normalize_bank_details
+    self.bank_name = bank_name.to_s.strip
+    self.bank_account_name = bank_account_name.to_s.strip
+    number = bank_account_number.to_s.strip
+    compact = number.gsub(/[\s-]+/, "")
+    self.bank_account_number = compact.match?(/\A\d+\z/) ? compact : number
   end
 end

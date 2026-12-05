@@ -49,6 +49,14 @@ class WechatPayWebhookJob < ApplicationJob
     return unless item
 
     unless item.accepts_payment_confirmation?
+      # Settled without WeChat's transaction id (verify_payment used to drop
+      # it): this signed callback is that same payment, so record the id now —
+      # a refund cannot be addressed without it.
+      if resource["transaction_id"].present? && item.txhash.blank? &&
+         %w[succeeded partially_refunded].include?(item.status) && amounts_match?(resource, item)
+        item.update_columns(txhash: resource["transaction_id"], updated_at: Time.current)
+        return
+      end
       # Already settled. Only worth flagging when a DIFFERENT transaction paid
       # it — that is money taken twice for one seat.
       if resource["transaction_id"].present? && item.txhash.present? && resource["transaction_id"] != item.txhash

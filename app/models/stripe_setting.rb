@@ -23,6 +23,7 @@ class StripeSetting < ApplicationRecord
   validates :currency, presence: true
 
   before_validation :detect_mode
+  before_validation :default_name
 
   def test_mode? = mode == "test"
 
@@ -30,6 +31,13 @@ class StripeSetting < ApplicationRecord
   def masked_key = "…#{secret_key.to_s.last(4)}"
 
   private
+
+  # The label only matters to someone holding several keys; asking for one
+  # before a first key can be saved is a form field with no purpose. The mode
+  # and the masked tail already tell two unnamed keys apart.
+  def default_name
+    self.name = (mode == "test" ? "Stripe (test)" : "Stripe") if name.blank? && secret_key.present?
+  end
 
   # sk_test_/rk_test_ prefixes mark Stripe test keys; everything else is live.
   def detect_mode

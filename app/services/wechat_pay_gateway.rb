@@ -144,8 +144,17 @@ class WechatPayGateway
   def self.create_refund(setting, ticket_item, refund)
     reject_partner_mode!(setting)
 
+    # WeChat takes either reference. Its own transaction_id when we hold it;
+    # otherwise our order number, which every order has. Orders settled by
+    # verify_payment before it kept the transaction_id have a blank txhash —
+    # without this fallback they could never be refunded.
+    payment_ref = if ticket_item.txhash.present?
+      { transaction_id: ticket_item.txhash }
+    else
+      { out_trade_no: ticket_item.id }
+    end
     body = {
-      transaction_id: ticket_item.txhash,
+      **payment_ref,
       out_refund_no: refund.id,
       notify_url: notify_url(setting),
       amount: {
