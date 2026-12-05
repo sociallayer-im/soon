@@ -84,8 +84,6 @@ class Api::V1::CommentsController < Api::BaseController
 
   def set_comment
     @comment = Comment.find(params[:id])
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
   def comment_params

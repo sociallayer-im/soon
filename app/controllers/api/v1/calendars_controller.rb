@@ -11,8 +11,6 @@ class Api::V1::CalendarsController < Api::BaseController
     return render_not_found unless calendar_visible?(event)
 
     send_calendar(EventCalendar.for_event(event, method: "PUBLISH"), filename: "event-#{event.id}.ics")
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
   # GET /api/v1/groups/:id/calendar(.ics)
@@ -21,8 +19,6 @@ class Api::V1::CalendarsController < Api::BaseController
   # Apple Calendar via webcal://<host>/api/v1/groups/:id/calendar.ics
   def group
     render_group_feed(Group.resolve!(params[:id])) # TSID or slug — subscription URLs use the slug
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
   # GET /group/icalendar?group_name=<slug>   (or ?group_id=<legacy integer>)
@@ -43,8 +39,6 @@ class Api::V1::CalendarsController < Api::BaseController
     return render_not_found if identifier.blank?
 
     render_group_feed(Group.resolve!(identifier))
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
   private

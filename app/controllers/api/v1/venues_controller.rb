@@ -97,8 +97,6 @@ class Api::V1::VenuesController < Api::BaseController
 
   def set_venue
     @venue = Venue.find(params[:id])
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
   def venue_params

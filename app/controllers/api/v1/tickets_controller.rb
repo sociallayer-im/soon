@@ -96,8 +96,6 @@ class Api::V1::TicketsController < Api::BaseController
     event = Event.find(params[:event_id])
     authorize event, :show? if event.track&.requires_private_pass?
     render_collection event.tickets, blueprint: TicketBlueprint, view: :extended
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
   # GET /api/v1/tickets/list_group_ticket_types?group_id=
@@ -792,8 +790,6 @@ class Api::V1::TicketsController < Api::BaseController
     return render_error(event.errors.full_messages.join(", ")) unless event.save
 
     render json: { result: "ok" }
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
   # GET /api/v1/tickets/check_coupon?event_id=&code=
@@ -809,8 +805,6 @@ class Api::V1::TicketsController < Api::BaseController
     coupon = Coupon.find(params[:id])
     authorize coupon.event, :update?
     render json: { coupon_id: coupon.id, code: coupon.code }
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
   # GET /api/v1/tickets/coupon_price?code=&payment_method_id=&amount=
@@ -982,8 +976,6 @@ class Api::V1::TicketsController < Api::BaseController
     event = Event.find(params[:event_id])
     authorize event, :update?
     render json: CouponBlueprint.render(event.coupons.where(removed: [false, nil]))
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
   # GET /api/v1/tickets/coupon?id=
@@ -991,8 +983,6 @@ class Api::V1::TicketsController < Api::BaseController
     coupon = Coupon.find(params[:id])
     authorize coupon.event, :update?
     render json: CouponBlueprint.render(coupon)
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
   # GET /api/v1/tickets/coupon_usage?coupon_id=
@@ -1000,8 +990,6 @@ class Api::V1::TicketsController < Api::BaseController
     coupon = Coupon.find(params[:coupon_id])
     authorize coupon.event, :update?
     render json: TicketItemBlueprint.render(TicketItem.includes(:user).where(coupon_id: coupon.id), view: :with_profile)
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
   private
@@ -1025,8 +1013,6 @@ class Api::V1::TicketsController < Api::BaseController
 
   def set_event
     @event = Event.find(params[:event_id])
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
   def set_ticket

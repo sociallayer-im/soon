@@ -34,8 +34,6 @@ class Api::V1::EventRolesController < Api::BaseController
     render json: EventRoleBlueprint.render(role)
   rescue ActiveRecord::RecordInvalid => e
     render_error(e.record.errors.full_messages.join(", "))
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
   # DELETE /api/v1/events/:event_id/event_roles/:id
@@ -46,16 +44,12 @@ class Api::V1::EventRolesController < Api::BaseController
     role = @event.event_roles.find(params[:id])
     change_roles { role.destroy! }
     head :no_content
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
   private
 
   def set_event
     @event = Event.find(params[:event_id])
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
   # Same rule as editing the event itself (EventPolicy#update?). This used to

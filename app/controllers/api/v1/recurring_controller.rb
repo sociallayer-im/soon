@@ -28,8 +28,6 @@ class Api::V1::RecurringController < Api::BaseController
     return render_not_found if events.empty? && recurring.events.where(track_id: Track.private_tracks.select(:id)).exists?
 
     render json: RecurringBlueprint.render(recurring, view: :with_events, visible_events: events)
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
   # POST /api/v1/recurring

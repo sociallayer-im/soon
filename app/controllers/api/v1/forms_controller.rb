@@ -144,8 +144,6 @@ class Api::V1::FormsController < Api::BaseController
 
   def set_event
     @event = Event.find(params[:event_id])
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
   def group_admin_of?(group)

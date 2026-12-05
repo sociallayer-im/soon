@@ -41,8 +41,6 @@ class Api::V1::GroupInvitesController < Api::BaseController
     invite = GroupInvite.find(params[:id])
     authorize invite, :view?
     render json: GroupInviteBlueprint.render(invite)
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
   # Admin-scoped member picker. Phone lookup is exact; no phone/email is exposed.
@@ -217,14 +215,10 @@ class Api::V1::GroupInvitesController < Api::BaseController
 
   def set_group
     @group = Group.find(params[:group_id])
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
   def set_invite
     @invite = @group.group_invites.find(params[:id])
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
   def send_invite_to(address, role)
