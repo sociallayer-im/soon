@@ -165,12 +165,6 @@ class Api::BaseController < ActionController::API
     request.headers["Authorization"]&.split(" ")&.last
   end
 
-  # Standard HTTP caching (browser + any CDN in front, e.g. Cloudflare) for
-  # public GETs that personalize when a token is present — NOT Next.js's own
-  # fetch cache, which the frontend deliberately avoids relying on. Only sets
-  # Cache-Control when the request is anonymous: an authenticated response
-  # carries per-user fields (is_attending/is_starred/...) and a CDN cache is
-  # shared across users, so caching it would leak one user's flags to another.
   # The groups this caller belongs to, as a Set, resolved once. Blueprints use
   # it to decide whether to render a group's private team badges; doing it per
   # membership row would be one query per member.
@@ -204,6 +198,12 @@ class Api::BaseController < ActionController::API
     }
   end
 
+  # Standard HTTP caching (browser + any CDN in front, e.g. Cloudflare) for
+  # public GETs that personalize when a token is present — NOT Next.js's own
+  # fetch cache, which the frontend deliberately avoids relying on. Only sets
+  # Cache-Control when the request is anonymous: an authenticated response
+  # carries per-user fields (is_attending/is_starred/...) and a CDN cache is
+  # shared across users, so caching it would leak one user's flags to another.
   def cache_when_anonymous!(max_age:)
     # The edge cache in front of the API keys on the URL plus Vary. Without
     # Authorization in Vary it handed the stored anonymous copy to signed-in
