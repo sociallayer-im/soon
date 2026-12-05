@@ -19,9 +19,11 @@ class EvmPaymentVerifierTest < ActiveSupport::TestCase
     end
   end
 
-  def payhub_log(product:, item:, amount: 10_000_000, to: RECEIVER)
+  PAYHUB = "0xA73405D59e136f574a2FD690079B240f6fbff0a8".freeze
+
+  def payhub_log(product:, item:, amount: 10_000_000, to: RECEIVER, emitter: PAYHUB)
     data = addr_word(PAYER) + addr_word(to) + addr_word(TOKEN) + word(amount) + word(product) + word(item)
-    { "address" => "0xpayhub", "topics" => [EvmPaymentVerifier::PAYHUB_TOPIC], "data" => "0x#{data}" }
+    { "address" => emitter, "topics" => [EvmPaymentVerifier::PAYHUB_TOPIC], "data" => "0x#{data}" }
   end
 
   def transfer_log(amount: 10_000_000)
@@ -60,6 +62,33 @@ class EvmPaymentVerifierTest < ActiveSupport::TestCase
   test "rejects an underpayment or a payment to someone else" do
     assert_not verify_with([payhub_log(product: tsid_int(EVENT_ID), item: tsid_int(ITEM_ID), amount: 9_999_999)]).success
     assert_not verify_with([payhub_log(product: tsid_int(EVENT_ID), item: tsid_int(ITEM_ID), to: PAYER)]).success
+  end
+
+  test "rejects a byte-identical log emitted by any contract other than PayHub" do
+    # All six fields are non-indexed data, so anyone can deploy a contract that
+    # emits this exact log without moving a token.
+    forged = payhub_log(product: tsid_int(EVENT_ID), item: tsid_int(ITEM_ID),
+      emitter: "0x000000000000000000000000000000000000dead")
+    assert_not verify_with([forged]).success
+  end
+
+  test "rejects a method with no token address instead of matching an empty one" do
+    client = Object.new
+    client.define_singleton_method(:eth_get_transaction_receipt) { |_| raise "must not be called" }
+    result = EvmPaymentVerifier.stub(:build_client, client) do
+      EvmPaymentVerifier.verify(txhash: "0xabc", chain: "base", token_address: nil, receiver_address: RECEIVER,
+        amount: 1, product_id: EVENT_ID, item_id: ITEM_ID)
+    end
+    assert_not result.success
+  end
+
+  test "SKIP_TX_VERIFY is ignored in production" do
+    ENV["SKIP_TX_VERIFY"] = "true"
+    Rails.env.stub(:production?, true) do
+      assert_not verify_with([]).success
+    end
+  ensure
+    ENV.delete("SKIP_TX_VERIFY")
   end
 
   test "legacy numeric ids still match as plain integers" do

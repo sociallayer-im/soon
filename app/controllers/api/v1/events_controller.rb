@@ -478,6 +478,10 @@ class Api::V1::EventsController < Api::BaseController
       if (message = nested_wechat_organizer_error(event, permitted["payment_methods_attributes"]))
         raise InvalidChild, message
       end
+      if (message = Ticketing::NewPaymentMethodRules.error(event: event, user: current_user,
+                                                           attributes: permitted["payment_methods_attributes"]))
+        raise InvalidChild, message
+      end
       event.tickets.create!(permitted)
     end
   end

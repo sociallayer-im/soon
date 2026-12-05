@@ -162,7 +162,7 @@ class Api::V1::TicketsControllerTest < ActionDispatch::IntegrationTest
   test "a crypto order carries no currency — its amount is denominated in the token" do
     ticket = create_ticket(event: @event)
     pm = create_payment_method(item: ticket, chain: "ethereum", kind: "crypto",
-      token_name: "USDT", price: 10_000, receiver_address: "0xabc")
+      token_name: "USDT", price: 10_000, receiver_address: "0xabcabcabcabcabcabcabcabcabcabcabcabcabca")
     buyer = create_user
 
     post "/api/v1/events/#{@event.id}/tickets/#{ticket.id}/rsvp",
@@ -232,7 +232,8 @@ class Api::V1::TicketsControllerTest < ActionDispatch::IntegrationTest
     # The same price is fine on a crypto method — the floor is card-only.
     post "/api/v1/events/#{@event.id}/tickets",
       params: { ticket: { title: "CheapCrypto", ticket_type: "event",
-                          payment_methods_attributes: [{ chain: "base", kind: "crypto", price: 350 }] } },
+                          payment_methods_attributes: [{ chain: "base", kind: "crypto", price: 350, token_name: "USDC",
+                                                         receiver_address: "0x#{'ab' * 20}" }] } },
       headers: auth_headers(@owner)
     assert_response :created
   end
@@ -541,7 +542,7 @@ class Api::V1::TicketsControllerTest < ActionDispatch::IntegrationTest
 
   test "verify_payment is self-only" do
     ticket = create_ticket(event: @event)
-    pm = create_payment_method(item: ticket, chain: "base", kind: "crypto", price: 1000, chains: ["base"], token_address: "0xAAA", receiver_address: "0xBBB")
+    pm = create_payment_method(item: ticket, chain: "base", kind: "crypto", price: 1000, chains: ["base"], token_address: "0xAAA", receiver_address: "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
     buyer = create_user
     other = create_user
     post "/api/v1/events/#{@event.id}/tickets/#{ticket.id}/rsvp",
@@ -564,7 +565,7 @@ class Api::V1::TicketsControllerTest < ActionDispatch::IntegrationTest
 
   test "verify_payment requires a txhash for pending non-stripe payments" do
     ticket = create_ticket(event: @event)
-    pm = create_payment_method(item: ticket, chain: "base", kind: "crypto", price: 1000, chains: ["base"], token_address: "0xAAA", receiver_address: "0xBBB")
+    pm = create_payment_method(item: ticket, chain: "base", kind: "crypto", price: 1000, chains: ["base"], token_address: "0xAAA", receiver_address: "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
     buyer = create_user
     post "/api/v1/events/#{@event.id}/tickets/#{ticket.id}/rsvp",
       params: { payment_method_id: pm.id, chain: "base" }, headers: auth_headers(buyer)
@@ -577,7 +578,7 @@ class Api::V1::TicketsControllerTest < ActionDispatch::IntegrationTest
 
   test "verify_payment marks succeeded when EvmPaymentVerifier confirms the tx" do
     ticket = create_ticket(event: @event)
-    pm = create_payment_method(item: ticket, chain: "base", kind: "crypto", price: 1000, chains: ["base"], token_address: "0xAAA", receiver_address: "0xBBB")
+    pm = create_payment_method(item: ticket, chain: "base", kind: "crypto", price: 1000, chains: ["base"], token_address: "0xAAA", receiver_address: "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
     buyer = create_user
     post "/api/v1/events/#{@event.id}/tickets/#{ticket.id}/rsvp",
       params: { payment_method_id: pm.id, chain: "base" }, headers: auth_headers(buyer)
@@ -593,7 +594,7 @@ class Api::V1::TicketsControllerTest < ActionDispatch::IntegrationTest
 
   test "verify_payment rejects when EvmPaymentVerifier fails" do
     ticket = create_ticket(event: @event)
-    pm = create_payment_method(item: ticket, chain: "base", kind: "crypto", price: 1000, chains: ["base"], token_address: "0xAAA", receiver_address: "0xBBB")
+    pm = create_payment_method(item: ticket, chain: "base", kind: "crypto", price: 1000, chains: ["base"], token_address: "0xAAA", receiver_address: "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
     buyer = create_user
     post "/api/v1/events/#{@event.id}/tickets/#{ticket.id}/rsvp",
       params: { payment_method_id: pm.id, chain: "base" }, headers: auth_headers(buyer)
@@ -746,7 +747,7 @@ class Api::V1::TicketsControllerTest < ActionDispatch::IntegrationTest
   test "set_payment_status requires the correct NEXT_TOKEN" do
     ENV["NEXT_TOKEN"] = "test-secret"
     ticket = create_ticket(event: @event)
-    pm = create_payment_method(item: ticket, chain: "base", kind: "crypto", price: 1000, chains: ["base"], token_address: "0xAAA", receiver_address: "0xBBB")
+    pm = create_payment_method(item: ticket, chain: "base", kind: "crypto", price: 1000, chains: ["base"], token_address: "0xAAA", receiver_address: "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
     buyer = create_user
     post "/api/v1/events/#{@event.id}/tickets/#{ticket.id}/rsvp",
       params: { payment_method_id: pm.id, chain: "base" }, headers: auth_headers(buyer)
@@ -762,7 +763,7 @@ class Api::V1::TicketsControllerTest < ActionDispatch::IntegrationTest
   test "set_payment_status marks succeeded with the correct token, sufficient amount, and a verified tx" do
     ENV["NEXT_TOKEN"] = "test-secret"
     ticket = create_ticket(event: @event)
-    pm = create_payment_method(item: ticket, chain: "base", kind: "crypto", price: 1000, chains: ["base"], token_address: "0xAAA", receiver_address: "0xBBB")
+    pm = create_payment_method(item: ticket, chain: "base", kind: "crypto", price: 1000, chains: ["base"], token_address: "0xAAA", receiver_address: "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
     buyer = create_user
     post "/api/v1/events/#{@event.id}/tickets/#{ticket.id}/rsvp",
       params: { payment_method_id: pm.id, chain: "base" }, headers: auth_headers(buyer)
@@ -781,7 +782,7 @@ class Api::V1::TicketsControllerTest < ActionDispatch::IntegrationTest
   test "set_payment_status refuses to mark a crypto item paid without a txhash (no free tickets)" do
     ENV["NEXT_TOKEN"] = "test-secret"
     ticket = create_ticket(event: @event)
-    pm = create_payment_method(item: ticket, chain: "base", kind: "crypto", price: 1000, chains: ["base"], token_address: "0xAAA", receiver_address: "0xBBB")
+    pm = create_payment_method(item: ticket, chain: "base", kind: "crypto", price: 1000, chains: ["base"], token_address: "0xAAA", receiver_address: "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
     buyer = create_user
     post "/api/v1/events/#{@event.id}/tickets/#{ticket.id}/rsvp",
       params: { payment_method_id: pm.id, chain: "base" }, headers: auth_headers(buyer)
@@ -798,7 +799,7 @@ class Api::V1::TicketsControllerTest < ActionDispatch::IntegrationTest
   test "set_payment_status rejects an amount below the recorded amount" do
     ENV["NEXT_TOKEN"] = "test-secret"
     ticket = create_ticket(event: @event)
-    pm = create_payment_method(item: ticket, chain: "base", kind: "crypto", price: 1000, chains: ["base"], token_address: "0xAAA", receiver_address: "0xBBB")
+    pm = create_payment_method(item: ticket, chain: "base", kind: "crypto", price: 1000, chains: ["base"], token_address: "0xAAA", receiver_address: "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
     buyer = create_user
     post "/api/v1/events/#{@event.id}/tickets/#{ticket.id}/rsvp",
       params: { payment_method_id: pm.id, chain: "base" }, headers: auth_headers(buyer)
@@ -1145,7 +1146,7 @@ class Api::V1::TicketsControllerTest < ActionDispatch::IntegrationTest
 
   test "verify_payment rejects a txhash already consumed by another succeeded item (no replay)" do
     ticket = create_ticket(event: @event)
-    pm = create_payment_method(item: ticket, chain: "base", kind: "crypto", price: 1000, chains: ["base"], token_address: "0xAAA", receiver_address: "0xBBB")
+    pm = create_payment_method(item: ticket, chain: "base", kind: "crypto", price: 1000, chains: ["base"], token_address: "0xAAA", receiver_address: "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
     first = create_user
     second = create_user
     post "/api/v1/events/#{@event.id}/tickets/#{ticket.id}/rsvp",
@@ -1377,5 +1378,219 @@ class Api::V1::TicketsControllerTest < ActionDispatch::IntegrationTest
       params: { ticket: { title: "Free", ticket_type: "event" } },
       headers: auth_headers(member)
     assert_response :created
+  end
+
+  # ------------------------------------------- new card prices / retired chains
+
+  def member_event
+    member = create_user
+    create_membership(user: member, group: @group, role: "member")
+    [ member, create_event(group: @group, owner: member) ]
+  end
+
+  test "a plain member cannot add a card price to a new ticket on their own event" do
+    member, event = member_event
+    setting = StripeSetting.create!(user: member, name: "K", secret_key: "sk_live_m")
+
+    post "/api/v1/events/#{event.id}/tickets",
+      params: { ticket: { title: "Card", ticket_type: "event",
+        payment_methods_attributes: [ { chain: "stripe", kind: "fiat", price: 2500, stripe_setting_id: setting.id } ] } },
+      headers: auth_headers(member)
+    assert_response :unprocessable_entity
+    assert_match(/group manager or owner may add a card/, json_response["error"])
+    assert_not event.tickets.exists?
+  end
+
+  test "a manager may add a card price to an event a plain member owns" do
+    _member, event = member_event
+    manager = create_user
+    create_membership(user: manager, group: @group, role: "manager")
+    setting = StripeSetting.create!(user: event.owner, name: "K", secret_key: "sk_live_o")
+
+    post "/api/v1/events/#{event.id}/tickets",
+      params: { ticket: { title: "Card", ticket_type: "event",
+        payment_methods_attributes: [ { chain: "stripe", kind: "fiat", price: 2500, stripe_setting_id: setting.id } ] } },
+      headers: auth_headers(manager)
+    assert_response :created
+  end
+
+  test "a card price saved before the rule stays editable by a plain member" do
+    member, event = member_event
+    ticket = create_ticket(event: event)
+    method = create_payment_method(item: ticket, chain: "stripe", price: 2500)
+
+    patch "/api/v1/events/#{event.id}/tickets/#{ticket.id}",
+      params: { ticket: { title: "Renamed",
+        payment_methods_attributes: [ { id: method.id, chain: "stripe", kind: "fiat", price: 3000,
+          stripe_setting_id: method.stripe_setting_id } ] } },
+      headers: auth_headers(member)
+    assert_response :success
+    assert_equal 3000, method.reload.price
+
+    # But not a second card price, nor turning a crypto one into a card one.
+    crypto = create_payment_method(item: ticket, chain: "base", kind: "crypto", price: 1_000_000)
+    patch "/api/v1/events/#{event.id}/tickets/#{ticket.id}",
+      params: { ticket: { payment_methods_attributes: [ { id: crypto.id, chain: "stripe", kind: "fiat",
+        price: 2500, stripe_setting_id: method.stripe_setting_id } ] } },
+      headers: auth_headers(member)
+    assert_response :unprocessable_entity
+
+    # Removing it is always allowed.
+    patch "/api/v1/events/#{event.id}/tickets/#{ticket.id}",
+      params: { ticket: { payment_methods_attributes: [ { id: method.id, chain: "stripe", _destroy: "1" } ] } },
+      headers: auth_headers(member)
+    assert_response :success
+    assert_not PaymentMethod.exists?(method.id)
+  end
+
+  test "polygon cannot be picked for a new crypto price, but a saved one keeps working" do
+    post "/api/v1/events/#{@event.id}/tickets",
+      params: { ticket: { title: "Poly", ticket_type: "event",
+        payment_methods_attributes: [ { kind: "crypto", chains: [ "base", "polygon" ], price: 1_000_000 } ] } },
+      headers: auth_headers(@owner)
+    assert_response :unprocessable_entity
+    assert_match(/polygon is no longer offered/, json_response["error"])
+
+    ticket = create_ticket(event: @event)
+    saved = create_payment_method(item: ticket, chain: "polygon", kind: "crypto", price: 1_000_000)
+    patch "/api/v1/events/#{@event.id}/tickets/#{ticket.id}",
+      params: { ticket: { payment_methods_attributes: [ { id: saved.id, chains: [ "polygon", "base" ], price: 2_000_000 } ] } },
+      headers: auth_headers(@owner)
+    assert_response :success
+    assert_equal 2_000_000, saved.reload.price
+  end
+
+  # ------------------------------------------------------ crypto wallet rules
+
+  WALLET = "0x#{'ab' * 20}".freeze
+
+  def crypto_attrs(**extra)
+    { chain: "base", chains: [ "base" ], kind: "crypto", token_name: "USDC", price: 1_000_000, receiver_address: WALLET }.merge(extra)
+  end
+
+  test "a co-host can edit tickets but cannot set or change a crypto wallet" do
+    cohost = create_user
+    create_event_role(event: @event, item: cohost, role: "co_host")
+
+    post "/api/v1/events/#{@event.id}/tickets",
+      params: { ticket: { title: "Crypto", ticket_type: "event", payment_methods_attributes: [ crypto_attrs ] } },
+      headers: auth_headers(cohost)
+    assert_response :unprocessable_entity
+    assert_match(/event owner or a group manager may set a crypto payment wallet/, json_response["error"])
+
+    ticket = create_ticket(event: @event)
+    pm = create_payment_method(item: ticket, **crypto_attrs)
+    patch "/api/v1/events/#{@event.id}/tickets/#{ticket.id}",
+      params: { ticket: { payment_methods_attributes: [ crypto_attrs(id: pm.id, receiver_address: "0x#{'cd' * 20}") ] } },
+      headers: auth_headers(cohost)
+    assert_response :unprocessable_entity
+    assert_equal WALLET, pm.reload.receiver_address
+
+    # Sending the method back unchanged (as the form does) with a new price is fine.
+    patch "/api/v1/events/#{@event.id}/tickets/#{ticket.id}",
+      params: { ticket: { title: "Renamed", payment_methods_attributes: [ crypto_attrs(id: pm.id, price: 2_000_000) ] } },
+      headers: auth_headers(cohost)
+    assert_response :success
+    assert_equal 2_000_000, pm.reload.price
+  end
+
+  test "a crypto wallet cannot change while an order is awaiting payment to it" do
+    ticket = create_ticket(event: @event)
+    pm = create_payment_method(item: ticket, **crypto_attrs)
+    post "/api/v1/events/#{@event.id}/tickets/#{ticket.id}/rsvp",
+      params: { payment_method_id: pm.id, chain: "base" }, headers: auth_headers(create_user)
+    assert_response :success
+
+    patch "/api/v1/events/#{@event.id}/tickets/#{ticket.id}",
+      params: { ticket: { payment_methods_attributes: [ crypto_attrs(id: pm.id, receiver_address: "0x#{'cd' * 20}") ] } },
+      headers: auth_headers(@owner)
+    assert_response :unprocessable_entity
+    assert_match(/awaiting payment/, json_response["error"])
+
+    patch "/api/v1/events/#{@event.id}/tickets/#{ticket.id}",
+      params: { ticket: { payment_methods_attributes: [ { id: pm.id, _destroy: "1" } ] } },
+      headers: auth_headers(@owner)
+    assert_response :unprocessable_entity
+    assert PaymentMethod.exists?(pm.id)
+
+    travel 40.minutes do
+      patch "/api/v1/events/#{@event.id}/tickets/#{ticket.id}",
+        params: { ticket: { payment_methods_attributes: [ crypto_attrs(id: pm.id, receiver_address: "0x#{'cd' * 20}") ] } },
+        headers: auth_headers(@owner)
+      assert_response :success
+    end
+  end
+
+  test "a crypto method with a bad wallet, no chain, or a zero price is rejected" do
+    [ crypto_attrs(receiver_address: "0x123"), crypto_attrs(chain: nil, chains: []), crypto_attrs(price: 0),
+      crypto_attrs(token_name: "USDT") ].each do |attrs|
+      post "/api/v1/events/#{@event.id}/tickets",
+        params: { ticket: { title: "Bad", ticket_type: "event", payment_methods_attributes: [ attrs ] } },
+        headers: auth_headers(@owner)
+      assert_response :unprocessable_entity, attrs.inspect
+    end
+  end
+
+  test "a crypto method saved with only a token name pays with the standard contract" do
+    post "/api/v1/events/#{@event.id}/tickets",
+      params: { ticket: { title: "Crypto", ticket_type: "event", payment_methods_attributes: [ crypto_attrs ] } },
+      headers: auth_headers(@owner)
+    assert_response :created
+    method = json_response["payment_methods"].sole
+    assert_equal "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", method["chain_token_addresses"]["base"]
+  end
+
+  # ----------------------------------------------------- report_crypto_tx
+
+  def pending_crypto_order(buyer)
+    ticket = create_ticket(event: @event)
+    pm = create_payment_method(item: ticket, **crypto_attrs)
+    post "/api/v1/events/#{@event.id}/tickets/#{ticket.id}/rsvp",
+      params: { payment_method_id: pm.id, chain: "base" }, headers: auth_headers(buyer)
+    TicketItem.find(json_response["ticket_item"]["id"])
+  end
+
+  test "report_crypto_tx records the broadcast transaction and extends the hold" do
+    buyer = create_user
+    item = pending_crypto_order(buyer)
+    hash = "0x#{'f' * 64}"
+
+    post "/api/v1/tickets/report_crypto_tx", params: { ticket_item_id: item.id, txhash: hash }, headers: auth_headers(create_user)
+    assert_response :forbidden
+
+    post "/api/v1/tickets/report_crypto_tx", params: { ticket_item_id: item.id, txhash: "nope" }, headers: auth_headers(buyer)
+    assert_response :unprocessable_entity
+
+    post "/api/v1/tickets/report_crypto_tx", params: { ticket_item_id: item.id, txhash: hash }, headers: auth_headers(buyer)
+    assert_response :success
+    item.reload
+    assert_equal hash, item.provider_ref
+    assert_equal "pending", item.status
+    assert item.reserved_until > 14.minutes.from_now
+
+    # Once the buyer has reported a payment, abandoning the order must not
+    # release it while that payment may still land.
+    EvmPaymentVerifier.stub(:verify, EvmPaymentVerifier::Result.new(success: false, error: EvmPaymentVerifier::NOT_FOUND)) do
+      EvmPaymentVerifier.stub(:known_transaction?, true) do
+        post "/api/v1/tickets/cancel_unpaid_item", params: { ticket_item_id: item.id }, headers: auth_headers(buyer)
+      end
+    end
+    assert_response :unprocessable_entity
+    assert_equal "pending", item.reload.status
+  end
+
+  test "set_payment_status verifies on the order's chain, not one from the request" do
+    ENV["NEXT_TOKEN"] = "test-secret"
+    item = pending_crypto_order(create_user)
+    chains = []
+    verify = ->(**kw) { chains << kw[:chain]; OpenStruct.new(success: true, error: nil) }
+    EvmPaymentVerifier.stub :verify, verify do
+      post "/api/v1/tickets/set_payment_status",
+        params: { next_token: "test-secret", chain: "ethereum", ticket_item_id: item.id, amount: item.amount, txhash: "0x#{'e' * 64}" }
+    end
+    assert_response :success
+    assert_equal [ "base" ], chains
+  ensure
+    ENV.delete("NEXT_TOKEN")
   end
 end

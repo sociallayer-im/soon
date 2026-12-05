@@ -139,7 +139,7 @@ class PaymentMethodTest < ActiveSupport::TestCase
   # method as crypto (and vice versa).
   test "fiat detection reads the chains array, not just chain" do
     pm = create_payment_method(item: @ticket, chain: nil, kind: "crypto",
-      chains: %w[ethereum base], token_name: "USDT", price: 10_000)
+      chains: %w[ethereum base], token_name: "USDC", price: 10_000)
 
     assert_nil pm.fiat_chain
     assert_nil pm.currency

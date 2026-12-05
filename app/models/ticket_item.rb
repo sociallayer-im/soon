@@ -161,7 +161,9 @@ class TicketItem < ApplicationRecord
     with_lock do
       next unless status == "pending"
 
-      if !provider_closed && %w[stripe wechat].include?(payment_provider) &&
+      # A crypto order counts as open once its transaction was reported: the
+      # money may already be on its way, bound to this order's id.
+      if !provider_closed && %w[stripe wechat evm].include?(payment_provider) &&
           (provider_ref.present? || payment_provider == "wechat")
         outcome = Ticketing::PaymentClosure.check(self, record_payment: false)
         unless outcome == :closed

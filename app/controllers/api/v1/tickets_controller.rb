@@ -19,6 +19,7 @@ class Api::V1::TicketsController < Api::BaseController
     authorize @event, :update?
     return if stripe_setting_rejected?(@event)
     return if wechat_organizer_rejected?(@event)
+    return if new_payment_method_rejected?(@event)
     ticket = @event.with_lock do
       if @event.participants.where(status: "waitlisted").exists?
         return render_error("resolve the waitlist before adding tickets")
@@ -40,6 +41,7 @@ class Api::V1::TicketsController < Api::BaseController
     authorize @event.group, :manage?, policy_class: GroupPolicy if @ticket.private_track_ids.present?
     return if stripe_setting_rejected?(@event)
     return if wechat_organizer_rejected?(@event)
+    return if new_payment_method_rejected?(@event, @ticket)
 
     attrs = ticket_params.to_h
     # total_quantity (Surf mini program) is the whole allocation, sold and
@@ -306,8 +308,41 @@ class Api::V1::TicketsController < Api::BaseController
       return unless payment_proof_ok?(ticket_item, chain: ticket_item.chain, txhash: params[:txhash])
     end
 
+    ticket_item.update!(provider_ref: nil) if ticket_item.payment_provider == "evm" && ticket_item.provider_ref.present?
     ticket_item.confirm_payment!(txhash: settled_txhash(ticket_item), sender_address: params[:sender_address])
     render json: { result: "ok", participant: ParticipantBlueprint.render_as_hash(ticket_item.participant), ticket_item: TicketItemBlueprint.render_as_hash(ticket_item) }
+  rescue ActiveRecord::RecordNotUnique
+    # Two orders racing to claim one transaction: the unique index on txhash
+    # lets only one through. Was a 500.
+    render_error("this transaction was already used for another ticket")
+  end
+
+  # POST /api/v1/tickets/report_crypto_tx  {ticket_item_id, txhash}
+  #
+  # Called by the buyer's browser the moment a crypto payment is broadcast,
+  # before it is mined. The order then outlives its 35-minute reservation
+  # while that transaction is pending (TicketingSweeperJob asks the chain
+  # before expiring it), instead of expiring under a payment already sent.
+  # Only a hint: nothing is marked paid until the transaction verifies.
+  def report_crypto_tx
+    ticket_item = TicketItem.find_by(id: params[:ticket_item_id])
+    return render_error("ticket_item not found") unless ticket_item
+    return render_error("not authorized", status: :forbidden) unless ticket_item.user_id == current_user.id
+    return render_error("ticket_item is not a crypto order") unless ticket_item.payment_provider == "evm"
+    return render json: { result: "ok" } unless ticket_item.status == "pending"
+
+    txhash = params[:txhash].to_s.strip
+    return render_error("invalid txhash") unless txhash.match?(/\A0x\h{64}\z/)
+
+    ticket_item.with_lock do
+      next unless ticket_item.status == "pending"
+
+      ticket_item.update!(provider_ref: txhash,
+        reserved_until: [ ticket_item.reserved_until, 15.minutes.from_now ].compact.max)
+    end
+    render json: { result: "ok" }
+  rescue ActiveRecord::RecordNotUnique
+    render_error("this transaction was already reported for another order")
   end
 
   # POST /api/v1/tickets/cancel_unpaid_item
@@ -354,11 +389,15 @@ class Api::V1::TicketsController < Api::BaseController
     end
 
     if ticket_item.amount.to_i > 0
-      return unless payment_proof_ok?(ticket_item, chain: params[:chain].presence || ticket_item.chain, txhash: params[:txhash])
+      # The order's own chain, never one from the request: verifying on another
+      # chain checks a different token contract than the order was quoted in.
+      return unless payment_proof_ok?(ticket_item, chain: ticket_item.chain, txhash: params[:txhash])
     end
 
     ticket_item.confirm_payment!(txhash: params[:txhash], sender_address: params[:sender_address])
     render json: { participant: ParticipantBlueprint.render_as_hash(ticket_item.participant), ticket_item: TicketItemBlueprint.render_as_hash(ticket_item) }
+  rescue ActiveRecord::RecordNotUnique
+    render_error("this transaction was already used for another ticket")
   end
 
   # POST /api/v1/tickets/checkout_session  {ticket_item_id}
@@ -1109,8 +1148,9 @@ class Api::V1::TicketsController < Api::BaseController
       render_error("txhash is required for crypto payments")
       return false
     end
-    # A single on-chain transfer must not be replayed across multiple orders.
-    if TicketItem.where(txhash: txhash, status: "succeeded").where.not(id: ticket_item.id).exists?
+    # A single on-chain transfer must not be replayed across multiple orders —
+    # in any status: a refunded order's transaction is just as spent.
+    if TicketItem.where(txhash: txhash).where.not(id: ticket_item.id).exists?
       render_error("this transaction was already used for another ticket")
       return false
     end
@@ -1306,6 +1346,17 @@ class Api::V1::TicketsController < Api::BaseController
       return true
     end
     false
+  end
+
+  def new_payment_method_rejected?(event, ticket = nil)
+    message = Ticketing::NewPaymentMethodRules.error(
+      event: event, user: current_user, ticket: ticket,
+      attributes: ticket_params[:payment_methods_attributes]
+    )
+    return false unless message
+
+    render_error(message)
+    true
   end
 
   def ticket_params

@@ -437,6 +437,7 @@ Rails.application.routes.draw do
       end
 
       post "tickets/verify_payment",         to: "tickets#verify_payment"
+      post "tickets/report_crypto_tx",       to: "tickets#report_crypto_tx"
       post "tickets/cancel_unpaid_item",      to: "tickets#cancel_unpaid_item"
       post "tickets/set_payment_status",      to: "tickets#set_payment_status"
       post "tickets/checkout_session",        to: "tickets#checkout_session"

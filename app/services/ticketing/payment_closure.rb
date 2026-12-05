@@ -10,6 +10,7 @@ module Ticketing
       case item.payment_provider
       when "stripe" then close_stripe(item, record_payment)
       when "wechat" then close_wechat(item, record_payment)
+      when "evm" then close_crypto(item, record_payment)
       else :unresolved
       end
     end
@@ -34,6 +35,18 @@ module Ticketing
         :closed
       else
         :unresolved
+      end
+    end
+
+    # There is no order on chain to close. A reported transaction is checked;
+    # with none, nothing we know of is in flight and the order can close (a
+    # payment bound to it that lands later goes through the cancelled-event
+    # late-payment path in TicketItem#confirm_payment!).
+    def close_crypto(item, record_payment)
+      case Ticketing::CryptoPaymentCheck.call(item, record_payment: record_payment)
+      when :paid then :paid
+      when :pending then :unresolved
+      else :closed
       end
     end
 

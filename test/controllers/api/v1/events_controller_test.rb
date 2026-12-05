@@ -638,6 +638,32 @@ class Api::V1::EventsControllerTest < ActionDispatch::IntegrationTest
     assert_match "unavailable for this event", json_response["error"]
   end
 
+  test "an inline card price needs a group manager or owner, and polygon is not offered" do
+    group = create_group(owner: create_user)
+    member = create_user
+    create_membership(user: member, group: group, role: "member")
+    setting = StripeSetting.create!(user: member, name: "K", secret_key: "sk_test_m")
+    event_params = { title: "Paid", start_time: 1.day.from_now, end_time: 1.day.from_now + 1.hour, group_id: group.id }
+
+    assert_no_difference ["Event.count", "Ticket.count"] do
+      post "/api/v1/events", params: {
+        event: event_params,
+        tickets: [{ title: "GA", ticket_type: "event",
+                    payment_methods_attributes: [{ chain: "stripe", kind: "fiat", price: 2500, stripe_setting_id: setting.id }] }]
+      }, headers: auth_headers(member)
+      assert_response :unprocessable_entity
+      assert_match(/group manager or owner may add a card/, json_response["error"])
+
+      post "/api/v1/events", params: {
+        event: event_params,
+        tickets: [{ title: "GA", ticket_type: "event",
+                    payment_methods_attributes: [{ chain: "polygon", kind: "crypto", price: 1_000_000 }] }]
+      }, headers: auth_headers(member)
+      assert_response :unprocessable_entity
+      assert_match(/polygon is no longer offered/, json_response["error"])
+    end
+  end
+
   test "create rolls the whole event back when an inline ticket is invalid" do
     owner = create_user
     group = create_group(owner: owner)
