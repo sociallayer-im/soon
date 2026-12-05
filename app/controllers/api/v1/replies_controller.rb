@@ -2,6 +2,7 @@ class Api::V1::RepliesController < Api::BaseController
   include ContentSafetyGate
   include DiscussionRateLimit
   include DiscussionGate
+  include FlagActions
 
   before_action :require_discussion_enabled!
   skip_before_action :authenticate!, only: :index
@@ -76,19 +77,9 @@ class Api::V1::RepliesController < Api::BaseController
     render json: { result: "ok" }
   end
 
-  def flag
-    authorize @reply, :flag?
-    @reply.flag!(by: current_user, reason: params[:reason])
-    render json: { result: "ok" }
-  end
-
-  def unflag
-    authorize @reply, :flag?
-    @reply.unflag!
-    render json: { result: "ok" }
-  end
-
   private
+
+  def flaggable_record = @reply
 
   # One query for the page, not one per floor.
   def starred_reply_ids(scope)
