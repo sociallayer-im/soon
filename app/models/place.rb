@@ -14,7 +14,4 @@ class Place < ApplicationRecord
   # "Community Room"), and forcing a merge would corrupt data. Reuse on the
   # write path (PlacesController#create finding an exact existing name
   # before creating) is a soft, best-effort convenience, not an invariant.
-  def self.find_or_create_by_name!(attrs)
-    find_by(name: attrs[:name]) || create!(attrs)
-  end
 end
