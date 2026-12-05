@@ -8,6 +8,10 @@ class Membership < ApplicationRecord
   validates :user_id, uniqueness: { scope: :group_id, message: "can only join a group once" }
   validates :role, inclusion: { in: %w[member manager owner] }
 
+  # Higher outranks lower: where two sources of a role meet (an invite, an
+  # account merge), the higher one is kept.
+  ROLE_RANK = { "member" => 0, "manager" => 1, "owner" => 2 }.freeze
+
   # Not expired. expires_at nil means permanent (manager/owner rows, and plain
   # group-ticket membership grants); only a membership_card purchase sets it.
   scope :active, -> { where("expires_at IS NULL OR expires_at > ?", Time.current) }

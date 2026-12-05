@@ -18,34 +18,26 @@ class GroupInvite < ApplicationRecord
   # NULL expires_at means "never expires" (see #expired?), so it must pass here too —
   # ticket grants (see #grant_ticket!) are created with no expiry since the ticket was
   # already paid for and shouldn't lapse just because signup is delayed.
+  scope :unexpired, -> { where("expires_at IS NULL OR expires_at > ?", Time.current) }
+
   scope :pending_for_email, ->(email) {
     next none if email.blank?
 
     where(status: "sending", receiver_address_type: "email")
-      .where("LOWER(BTRIM(receiver_address)) = ?", email.to_s.strip.downcase)
-      .where("expires_at IS NULL OR expires_at > ?", Time.current)
+      .where("LOWER(BTRIM(receiver_address)) = ?", email.to_s.strip.downcase).unexpired
   }
 
   def email_recipient?(email)
     receiver_address_type == "email" && email.present? &&
       receiver_address.to_s.strip.casecmp?(email.strip)
   end
-  scope :pending_for_phone, ->(phone) { where(status: "sending", receiver_address_type: "phone", receiver_address: phone).where("expires_at IS NULL OR expires_at > ?", Time.current) }
+  scope :pending_for_phone, ->(phone) { where(status: "sending", receiver_address_type: "phone", receiver_address: phone).unexpired }
 
   def expired?
     expires_at.present? && expires_at <= Time.current
   end
 
-  # Runs the side effects of accepting: always grants membership; a ticket
-  # invite (a manager-granted paid group ticket — see
-  # TicketsController#add_group_ticket_item) also mints the TicketItem grant.
-  # `user` is the person becoming the member — for a self-service join
-  # request this is the original requester, not whoever approves it.
-  # Accepting must never DEMOTE: an invite minted while the person had no
-  # account (or an unbound phone) can be accepted long after they became a
-  # manager or owner through some other path, and add_member overwrites the
-  # role unconditionally. Keep whichever role ranks higher.
-  ROLE_RANK = { "member" => 0, "manager" => 1, "owner" => 2 }.freeze
+  ROLE_RANK = Membership::ROLE_RANK
 
   scope :membership_only, -> { where(ticket_id: nil, badge_id: nil, badge_class_id: nil) }
 
@@ -62,6 +54,15 @@ class GroupInvite < ApplicationRecord
          .update_all(status: "revoked", updated_at: Time.current)
   end
 
+  # Runs the side effects of accepting: always grants membership; a ticket
+  # invite (a manager-granted paid group ticket — see
+  # TicketsController#add_group_ticket_item) also mints the TicketItem grant.
+  # `user` is the person becoming the member — for a self-service join
+  # request this is the original requester, not whoever approves it.
+  # Accepting must never DEMOTE: an invite minted while the person had no
+  # account (or an unbound phone) can be accepted long after they became a
+  # manager or owner through some other path, and add_member overwrites the
+  # role unconditionally. Keep whichever role ranks higher.
   def accept!(user)
     transaction do
       existing = group.memberships.active.where(active: [true, nil]).find_by(user_id: user.id)

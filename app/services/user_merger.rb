@@ -91,13 +91,11 @@ class UserMerger
 
   # memberships also carries a role — when both users are already in the same
   # group, keep the higher-ranked role rather than an arbitrary survivor.
-  ROLE_RANK = { "member" => 0, "manager" => 1, "owner" => 2 }.freeze
-
   def dedupe_and_repoint_memberships
     @from.memberships.find_each do |m|
       existing = Membership.find_by(user_id: @into.id, group_id: m.group_id)
       if existing
-        if ROLE_RANK.fetch(m.role, -1) > ROLE_RANK.fetch(existing.role, -1)
+        if Membership::ROLE_RANK.fetch(m.role, -1) > Membership::ROLE_RANK.fetch(existing.role, -1)
           existing.update!(role: m.role)
         end
         m.destroy!
