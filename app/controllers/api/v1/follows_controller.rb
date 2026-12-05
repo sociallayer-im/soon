@@ -68,11 +68,8 @@ class Api::V1::FollowsController < Api::BaseController
   end
 
   def render_with_profiles(scope)
-    limit = params.fetch(:limit, PAGY_DEFAULT_LIMIT).to_i
-    limit = PAGY_DEFAULT_LIMIT if limit <= 0
-    pagy = Pagy::Offset.new(count: scope.count, page: params.fetch(:page, 1).to_i, limit: [ limit, PAGY_MAX_LIMIT ].min)
-    rows = pagy.records(scope.includes(:user)).map { |follow| profile_row(follow) }
-    render json: { data: rows, meta: pagy_metadata(pagy) }
+    follows, meta = paginate(scope.includes(:user))
+    render json: { data: follows.map { |follow| profile_row(follow) }, meta: meta }
   end
 
   def profile_row(follow)

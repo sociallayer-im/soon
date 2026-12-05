@@ -223,6 +223,12 @@ class Api::BaseController < ActionController::API
   end
 
   def render_collection(scope, blueprint:, **blueprint_opts)
+    records, meta = paginate(scope)
+    render json: { data: blueprint.render_as_hash(records, **blueprint_opts), meta: meta }
+  end
+
+  # The page of scope that ?page and ?limit ask for, and its meta block.
+  def paginate(scope)
     limit = params.fetch(:limit, PAGY_DEFAULT_LIMIT).to_i
     limit = PAGY_DEFAULT_LIMIT if limit <= 0
     pagy = Pagy::Offset.new(
@@ -230,11 +236,7 @@ class Api::BaseController < ActionController::API
       page: params.fetch(:page, 1).to_i,
       limit: [ limit, PAGY_MAX_LIMIT ].min
     )
-    records = pagy.records(scope)
-    render json: {
-      data: blueprint.render_as_hash(records, **blueprint_opts),
-      meta: pagy_metadata(pagy)
-    }
+    [ pagy.records(scope), pagy_metadata(pagy) ]
   end
 
   def pagy_metadata(pagy)

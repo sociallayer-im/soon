@@ -54,11 +54,8 @@ class Api::V1::ParticipantsController < Api::BaseController
     scope = registrations.where(event_id: events.select(:id))
                          .includes(event: [ :group, :place, :venue, :owner, :track, { tickets: :payment_methods } ])
                          .order(Arel.sql("registered_at DESC NULLS LAST"), id: :desc)
-    limit = params.fetch(:limit, PAGY_DEFAULT_LIMIT).to_i
-    limit = PAGY_DEFAULT_LIMIT if limit <= 0
-    pagy = Pagy::Offset.new(count: scope.count, page: params.fetch(:page, 1).to_i, limit: [ limit, PAGY_MAX_LIMIT ].min)
-    data = pagy.records(scope).map { |participant| registration_payload(participant) }
-    render json: { data: data, meta: pagy_metadata(pagy) }
+    participants, meta = paginate(scope)
+    render json: { data: participants.map { |participant| registration_payload(participant) }, meta: meta }
   end
 
   # GET /api/v1/registrations/:id
