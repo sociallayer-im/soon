@@ -66,8 +66,6 @@ class Api::V1::TracksController < Api::BaseController
 
   def set_track
     @track = Track.find(params[:id])
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
   # Replaces the track's admin roles with manager_ids (only when the param is

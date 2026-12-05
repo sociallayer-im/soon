@@ -61,8 +61,6 @@ class Api::V1::MarkersController < Api::BaseController
 
   def set_marker
     @marker = Marker.find(params[:id])
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
   def marker_params
