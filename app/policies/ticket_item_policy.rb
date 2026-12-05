@@ -7,11 +7,8 @@ class TicketItemPolicy < ApplicationPolicy
 
     event = record.event
     if event
-      return true if owner?(event)
+      return true if owner?(event) || group_admin?(event.group)
       return true if event.event_roles.exists?(item_type: "User", item_id: user.id, role: "co_host")
-      if event.group && event.group.memberships.exists?(user_id: user.id, role: %w[manager owner])
-        return true
-      end
     end
     record.ticket_type == "group" && record.group.present? &&
       record.group.memberships.exists?(user_id: user.id, role: "owner")

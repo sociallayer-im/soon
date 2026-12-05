@@ -80,11 +80,6 @@ class Withdrawal < ApplicationRecord
     scope.where(SETTLED_SQL, now: Time.current, cutoff: HOLD_WITHOUT_EVENT.ago)
   end
 
-  # The orders that still hold money: paid, wholly or in part.
-  def self.wechat_ticket_items(group, currency: "cny")
-    wechat_orders(group, statuses: %w[succeeded partially_refunded], currency: currency)
-  end
-
   # Where a group's WeChat money stands, before withdrawals — over all its
   # orders, or only those whose revenue has settled (see HOLD_WITHOUT_EVENT).
   #
@@ -133,12 +128,6 @@ class Withdrawal < ApplicationRecord
     position(group, currency: currency)[:net] - withdrawn_amount(group, currency: currency)
   end
 
-  # Kept for callers that predate .position: gross minus refunds, before fees.
-  def self.wechat_net_amount(group, currency: "cny")
-    pos = position(group, currency: currency)
-    pos[:gross] - pos[:refunded] - pos[:refunding]
-  end
-
   def self.withdrawn_amount(group, currency: "cny")
     where(group: group, currency: currency, status: %w[pending completed]).sum(:amount)
   end
@@ -168,7 +157,7 @@ class Withdrawal < ApplicationRecord
       refunded_amount: total[:refunded],
       refunding_amount: total[:refunding],
       fee_amount: total[:service_fee],
-      fee_percent: 100 - NET_NUM * 100 / NET_DEN,
+      fee_percent: Ticketing::RefundTerms.fee_percent,
       refund_fee_amount: total[:refund_fees],
       refund_fee_mode: group.wechat_refund_fee_mode,
       # Paid for events that have not ended yet (or passes bought in the last

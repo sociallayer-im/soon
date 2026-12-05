@@ -35,9 +35,6 @@ class WechatPaySetting < ApplicationRecord
   # half-configured row cannot produce a request that means something else.
   def service_provider? = sub_mchid.present?
 
-  # The account money actually settles to.
-  def collecting_mchid = sub_mchid.presence || mchid
-
   def rsa_private_key = OpenSSL::PKey::RSA.new(private_key)
 
   # WeChat now issues a "微信支付公钥" (PUB_KEY_ID_…) in place of the rotating

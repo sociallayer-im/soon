@@ -18,9 +18,4 @@ class ConversationMember < ApplicationRecord
     scope = conversation.messages
     cleared_at ? scope.where("messages.created_at > ?", cleared_at) : scope
   end
-
-  def unread_messages
-    scope = visible_messages.where.not(sender_id: user_id).or(visible_messages.where(sender_id: nil))
-    last_read_at ? scope.where("messages.created_at > ?", last_read_at) : scope
-  end
 end

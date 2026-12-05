@@ -20,6 +20,11 @@ class ApplicationPolicy
     record.respond_to?(:owner_id) && record.owner_id == user&.id
   end
 
+  # Whether the record's `user_id` is the caller. !! rather than a bare && :
+  # with no user this returns nil, and the blueprint would ship can_edit: null
+  # where the client's type says boolean.
+  def author? = !!(user && record.user_id == user.id)
+
   # !! because `user&.…` yields nil for an anonymous caller, and these feed
   # blueprint fields (can_edit, can_manage) whose clients are typed boolean —
   # a null there is not the same value as false.

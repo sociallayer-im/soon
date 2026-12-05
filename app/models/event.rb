@@ -186,9 +186,8 @@ class Event < ApplicationRecord
     candidate && ActiveSupport::TimeZone[candidate] ? candidate : "UTC"
   end
 
-  # Wall-clock start/end in the event's own zone (for emails, .ics, display).
+  # Wall-clock start in the event's own zone (for emails and display).
   def local_start = start_time&.in_time_zone(event_timezone)
-  def local_end   = end_time&.in_time_zone(event_timezone)
 
   def cancellation_started?
     %w[cancelling cancelled].include?(status)
@@ -226,12 +225,6 @@ class Event < ApplicationRecord
   end
 
   def cancelled? = status == "cancelled"
-
-  # A calendar (.ics) for this event. Delegates to EventCalendar so VTIMEZONE,
-  # TZID, SEQUENCE and iTIP METHOD are handled in one place.
-  def to_ics(method: "PUBLISH", attendee: nil)
-    EventCalendar.for_event(self, method: method, attendee: attendee)
-  end
 
   # Human-readable place: physical place name, else the meeting/external link.
   def location_text

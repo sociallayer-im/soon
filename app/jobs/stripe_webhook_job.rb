@@ -3,27 +3,11 @@
 # so a late/duplicate event that would move an order backwards raises or
 # no-ops instead of corrupting it (e.g. a success arriving after the sweeper
 # expired the order is recorded as an error for reconciliation, not applied).
-class StripeWebhookJob < ApplicationJob
+class StripeWebhookJob < WebhookEventJob
   queue_as :stripe
 
   def perform(event_id)
-    record = StripeEvent.find(event_id)
-    record.with_lock do
-      return if record.processed_at
-
-      @matched_order = nil
-      begin
-        handle(record)
-      rescue TicketItem::InvalidTransition => error
-        record.update!(error: error.message)
-      end
-      if @matched_order
-        @matched_order.record_activity!("callback_processed", source: "webhook",
-          provider_event_id: record.id, delivery_count: record.delivery_count, channel_result: record.event_type,
-          outcome: record.error.present? ? "rejected" : @matched_order.reload.status)
-      end
-      record.update!(processed_at: Time.current, matched_order_id: @matched_order&.id)
-    end
+    process_event(StripeEvent.find(event_id))
   end
 
   private

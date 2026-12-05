@@ -12,17 +12,14 @@ class EventMailer < ApplicationMailer
       Ticketing::Waitlist.eligibility_error(entry.ticket, entry.user)
 
     @ticket = entry.ticket
-    @checkout_url = "#{MailerHelper::WEB_URL}/event/detail/#{@event.id}?tab=tickets"
+    @checkout_url = "#{WEB_URL}/event/detail/#{@event.id}?tab=tickets"
     mail(to: recipient, subject: "A ticket is available — #{@event.title}")
   end
 
   # A pending applicant was approved — they're now attending. Includes the .ics
   # so they can add the event to their calendar.
   def participant_approved(participant_id:)
-    @participant = Participant.find(participant_id)
-    @event = @participant.event
-    recipient = @participant.user&.email
-    return if recipient.blank? || !EventPolicy.new(@participant.user, @event).private_track_access?
+    return unless (recipient = participant_recipient(participant_id))
 
     @payment_pending = @participant.payment_status == "pending"
     attach_invite(recipient, method: "REQUEST") unless @payment_pending
@@ -34,10 +31,7 @@ class EventMailer < ApplicationMailer
   # confirms to the buyer, distinct from participant_approved's "your
   # application was approved" copy, which doesn't fit a direct ticket purchase.
   def ticket_purchased(participant_id:)
-    @participant = Participant.find(participant_id)
-    @event = @participant.event
-    recipient = @participant.user&.email
-    return if recipient.blank? || !EventPolicy.new(@participant.user, @event).private_track_access?
+    return unless (recipient = participant_recipient(participant_id))
 
     attach_invite(recipient, method: "REQUEST")
     mail(to: recipient, subject: "You're confirmed — #{@event.title}")
@@ -45,10 +39,7 @@ class EventMailer < ApplicationMailer
 
   # A pending applicant was declined.
   def participant_rejected(participant_id:)
-    @participant = Participant.find(participant_id)
-    @event = @participant.event
-    recipient = @participant.user&.email
-    return if recipient.blank? || !EventPolicy.new(@participant.user, @event).private_track_access?
+    return unless (recipient = participant_recipient(participant_id))
 
     mail(to: recipient, subject: "Update on your application — #{@event.title}")
   end
@@ -106,8 +97,15 @@ class EventMailer < ApplicationMailer
 
   private
 
-  # iTIP requires text/calendar with the METHOD as a MIME parameter for a client
-  # to treat the part as an invite/update/cancel (not just a file to open).
+  # Loads @participant and @event; returns the participant's address, or nil
+  # when they have none or may no longer see the event's private track.
+  def participant_recipient(participant_id)
+    @participant = Participant.find(participant_id)
+    @event = @participant.event
+    recipient = @participant.user&.email
+    recipient if recipient.present? && EventPolicy.new(@participant.user, @event).private_track_access?
+  end
+
   def recipient_can_view_track?(email, user_id)
     return true unless @event.track&.requires_private_pass?
 
@@ -115,6 +113,8 @@ class EventMailer < ApplicationMailer
     EventPolicy.new(user, @event).private_track_access?
   end
 
+  # iTIP requires text/calendar with the METHOD as a MIME parameter for a client
+  # to treat the part as an invite/update/cancel (not just a file to open).
   def attach_invite(recipient, method:, redact_details: false)
     attachments["invite.ics"] = {
       mime_type: %(text/calendar; method=#{method}; charset=UTF-8),

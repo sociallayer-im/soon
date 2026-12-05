@@ -83,8 +83,6 @@ class Ticketing::Activity < ApplicationRecord
     end
   end
 
-  def backfilled? = source == "backfill"
-
   private
 
   def readonly? = persisted?

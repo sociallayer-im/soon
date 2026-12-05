@@ -104,7 +104,6 @@ class Ticketing::ActivityTest < ActiveSupport::TestCase
 
     assert_equal 2, item.ticketing_activities.count
     assert_equal %w[payment_retried], Ticketing::Activity.recorded.where(subject: item).map(&:action)
-    assert Ticketing::Activity.find_by(subject: item, action: "order_placed").backfilled?
   end
 
   test "an unknown action or source is refused" do

@@ -31,7 +31,7 @@ class AuthCode < ApplicationRecord
   end
 
   # Records a wrong-code guess; burns the code once too many have been tried so a
-  # single code can't be brute-forced across its 15-minute lifetime.
+  # single code can't be brute-forced across its lifetime (EXPIRY).
   def register_failed_attempt!
     increment!(:attempts)
     mark_used! if attempts >= MAX_ATTEMPTS

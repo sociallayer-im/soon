@@ -42,8 +42,6 @@ class SocialProfilePolicy < ApplicationPolicy
 
   private
 
-  def author? = !!(user && record.user_id == user.id)
-
   def active_member?
     !!user&.memberships&.active&.exists?(group: record.group)
   end

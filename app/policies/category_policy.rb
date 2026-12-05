@@ -7,7 +7,6 @@ class CategoryPolicy < ApplicationPolicy
   def create?  = manages_group?
   def update?  = manages_group?
   def destroy? = manages_group?
-  def manage_teams? = manages_group?
 
   private
 

@@ -38,8 +38,6 @@ class Hackathon < ApplicationRecord
   validate  :window_is_ordered
   validate  :tracks_well_formed
 
-  scope :alive, -> { not_flagged }
-
   def self.visible_to(user, manager: false)
     return all if manager
     return not_flagged.where(status: "published") if user.nil?
