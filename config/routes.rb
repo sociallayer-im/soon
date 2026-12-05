@@ -64,7 +64,7 @@ Rails.application.routes.draw do
       get  "oauth/identity",  to: "oauth#identity"
 
       # Developer portal and the user's own consent management (session JWT).
-      resources :oauth_applications, path: "oauth/applications" do
+      resources :oauth_applications, path: "oauth/applications", except: %i[new edit] do
         member do
           post :rotate_secret
         end
@@ -175,7 +175,7 @@ Rails.application.routes.draw do
       # id "directory".
       get "groups/directory", to: "groups#directory"
 
-      resources :groups do
+      resources :groups, except: %i[new edit] do
         member do
           post :freeze
           post :send_email
@@ -220,7 +220,7 @@ Rails.application.routes.draw do
 
       get "events/:event_id/discussion", to: "event_discussions#index"
       post "events/:event_id/discussion", to: "event_discussions#create"
-      resources :events do
+      resources :events, except: %i[new edit] do
         resources :activities, only: :index, controller: :event_activities
         collection do
           get :pending_approval
