@@ -47,7 +47,7 @@ class DirectMessaging
   def self.policy_allows?(sender, recipient)
     case recipient.dm_policy
     when "everyone"  then true
-    when "community" then follows?(recipient, sender) || share_community?(recipient, sender)
+    when "community" then knows?(recipient, sender)
     when "following" then follows?(recipient, sender)
     else false
     end
@@ -116,8 +116,8 @@ class DirectMessaging
 
   # Following someone accepts their pending request (§3.4).
   def self.accept_requests_on_follow(follower, target_id)
-    conversation = Conversation.find_by(user_low_id: Conversation.pair_ids(follower.id, target_id).first,
-                                        user_high_id: Conversation.pair_ids(follower.id, target_id).last)
+    low, high = Conversation.pair_ids(follower.id, target_id)
+    conversation = Conversation.find_by(user_low_id: low, user_high_id: high)
     conversation&.members&.where(user_id: follower.id, status: "request")&.update_all(status: "inbox", updated_at: Time.current)
   end
 end
