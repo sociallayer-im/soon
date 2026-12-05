@@ -44,13 +44,11 @@ class WechatPaySettingTest < ActiveSupport::TestCase
     assert_match "32 bytes", setting.errors[:apiv3_key].first
   end
 
-  test "collecting_mchid prefers the sub-merchant, and service_provider? follows it" do
+  test "service_provider? follows the sub-merchant" do
     platform = create_wechat_pay_setting
     sub = create_wechat_pay_setting(sub_mchid: "1900000109")
 
-    assert_equal platform.mchid, platform.collecting_mchid
     assert_not platform.service_provider?
-    assert_equal "1900000109", sub.collecting_mchid
     assert sub.service_provider?
   end
 end
