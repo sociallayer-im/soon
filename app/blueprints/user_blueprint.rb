@@ -26,6 +26,10 @@ class UserBlueprint < Blueprinter::Base
     field(:visibility) { |user| user.data.to_h["visibility"] }
   end
 
+  view :roster_contact do
+    field :email
+  end
+
   # Private fields, only rendered for the user viewing their own record.
   view :self do
     include_view :profile
