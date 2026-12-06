@@ -66,7 +66,7 @@ class Api::V1::UsersController < Api::BaseController
   # hold `merge`) keeps it an operator tool. Returns the public profile shape —
   # the caller supplied the email, so echoing it back adds nothing.
   def by_email
-    return render_error("forbidden", status: :forbidden) unless current_user.platform_admin?
+    return render_error("Forbidden", status: :forbidden) unless current_user.platform_admin?
 
     email = User.normalize_value_for(:email, params[:email].to_s)
     return render_error("email is required") if email.blank?
@@ -132,7 +132,7 @@ class Api::V1::UsersController < Api::BaseController
   # identity (email/phone/eth/sol/wechat) — that is a narrower, separate
   # operation (AuthController#merge_wechat_account!).
   def merge
-    return render_error("forbidden", status: :forbidden) unless current_user.platform_admin?
+    return render_error("Forbidden", status: :forbidden) unless current_user.platform_admin?
 
     from = User.resolve!(params[:from_id])
     into = User.resolve!(params[:into_id])

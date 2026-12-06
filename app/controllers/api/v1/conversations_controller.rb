@@ -140,7 +140,7 @@ class Api::V1::ConversationsController < Api::BaseController
   # What a platform admin may read: a reported message and the 20 before it
   # in that conversation — never a conversation nobody reported (§9.6).
   def context
-    return render_error("forbidden", status: :forbidden) unless current_user.platform_admin?
+    return render_error("Forbidden", status: :forbidden) unless current_user.platform_admin?
 
     message = Message.find(params[:id])
     return render_not_found unless Report.exists?(target_type: "Message", target_id: message.id)
