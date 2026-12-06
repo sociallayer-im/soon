@@ -82,7 +82,7 @@ class Api::V1::CampaignsController < Api::BaseController
   end
 
   def require_editor!
-    render_error("forbidden", status: :forbidden) unless editor?
+    render_error("Forbidden", status: :forbidden) unless editor?
   end
 
   def campaign_params

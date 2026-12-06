@@ -30,7 +30,7 @@ class Api::V1::PlatformAdminsController < Api::BaseController
   private
 
   def require_platform_admin!
-    render_error("forbidden", status: :forbidden) unless current_user.platform_admin?
+    render_error("Forbidden", status: :forbidden) unless current_user.platform_admin?
   end
 
   def rendered(user)

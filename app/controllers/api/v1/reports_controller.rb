@@ -1,6 +1,6 @@
 class Api::V1::ReportsController < Api::BaseController
   def index
-    return render_error("forbidden", status: :forbidden) unless current_user.platform_admin?
+    return render_error("Forbidden", status: :forbidden) unless current_user.platform_admin?
 
     scope = Report.order(created_at: :desc)
     scope = scope.where(status: params[:status]) if params[:status].present?
@@ -18,7 +18,7 @@ class Api::V1::ReportsController < Api::BaseController
   end
 
   def resolve
-    return render_error("forbidden", status: :forbidden) unless current_user.platform_admin?
+    return render_error("Forbidden", status: :forbidden) unless current_user.platform_admin?
 
     report = Report.find(params[:id])
     status = params[:status].to_s

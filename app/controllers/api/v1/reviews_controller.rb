@@ -8,7 +8,7 @@ class Api::V1::ReviewsController < Api::BaseController
   def decide
     review = Review.find(params[:id])
     campaign = review.campaign
-    return render_error("forbidden", status: :forbidden) unless campaign.owner_id == current_user.id
+    return render_error("Forbidden", status: :forbidden) unless campaign.owner_id == current_user.id
     return render_error("review is not pending") unless review.status == "pending"
     return render_error("campaign is not in review") unless campaign.status == "in_review"
     return render_error("review is for a different round") unless review.round == campaign.round
