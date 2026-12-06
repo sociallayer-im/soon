@@ -69,6 +69,11 @@ Rails.application.configure do
       cron: "17 4 * * *", # daily, off-peak
       class: "StripeReconciliationJob",
       description: "Find orders refunded/disputed at Stripe but still paid locally"
+    },
+    search_log_cleanup: {
+      cron: "43 4 * * *", # daily, off-peak
+      class: "SearchLogCleanupJob",
+      description: "Delete search log rows older than 90 days"
     }
   }
 

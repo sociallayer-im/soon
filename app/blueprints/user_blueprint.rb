@@ -13,6 +13,11 @@ class UserBlueprint < Blueprinter::Base
     user.follows.where(status: "active", target_type: "User").count
   end
 
+  # A search result row: who it is and their bio's first line.
+  view :card do
+    fields :bio
+  end
+
   # Public profile page: bio and public identifiers (wallet, social links).
   view :profile do
     fields :bio, :eth, :social_links

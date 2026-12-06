@@ -1,9 +1,7 @@
-# Public discovery surfaces: the homepage payload and global search. Both only
-# ever expose public, published content; search reads an optional token just to
-# mark the events the viewer is going to or starred.
+# The homepage payload: public, published content only. Global search lives
+# in SearchController.
 class Api::V1::DiscoverController < Api::BaseController
   skip_before_action :authenticate!
-  before_action :authenticate_optional!, only: :search
 
   # GET /api/v1/discover
   # The homepage: featured communities, popup cities, and the next public events.
@@ -51,30 +49,6 @@ class Api::V1::DiscoverController < Api::BaseController
       communities: GroupBlueprint.render_as_hash(communities, view: :card),
       popup_cities: GroupBlueprint.render_as_hash(popups, view: :card),
       events: EventBlueprint.render_as_hash(events)
-    }
-  end
-
-  # GET /api/v1/search?keyword=
-  def search
-    q = params[:keyword].to_s.strip
-    return render json: { events: [], groups: [], users: [], badge_classes: [] } if q.empty?
-
-    like = "%#{Event.sanitize_sql_like(q)}%"
-    events = Event.publicly_discoverable.list_columns
-                  .includes(:group, :place, :venue, :owner, :track, :event_roles, tickets: :payment_methods)
-                  .with_track_access(nil).where(visibility: %w[normal open_registration], status: "published")
-                  .where("events.title ILIKE ?", like).order(start_time: :desc).limit(10)
-    groups = Group.where(active: true)
-                  .where("name ILIKE :q OR nickname ILIKE :q", q: like).limit(10)
-    users = User.publicly_discoverable
-                .where("name ILIKE :q OR nickname ILIKE :q", q: like).limit(10)
-    badge_classes = BadgeClass.where("name ILIKE :q OR title ILIKE :q", q: like).limit(10)
-
-    render json: {
-      events: EventBlueprint.render_as_hash(events, **personalization_options),
-      groups: GroupBlueprint.render_as_hash(groups),
-      users: UserBlueprint.render_as_hash(users),
-      badge_classes: BadgeClassBlueprint.render_as_hash(badge_classes)
     }
   end
 end
