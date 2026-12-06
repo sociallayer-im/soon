@@ -5,6 +5,11 @@ class UserBlueprint < Blueprinter::Base
   # member lists, badge owner/creator, participants, etc.
   fields :name, :nickname, :image_url, :created_at
 
+  # A search result row: who it is and their bio's first line.
+  view :card do
+    fields :bio
+  end
+
   # Public profile page: bio and public identifiers (wallet, social links).
   view :profile do
     fields :bio, :eth, :social_links

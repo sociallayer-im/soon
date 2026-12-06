@@ -42,6 +42,12 @@ class EventBlueprint < Blueprinter::Base
     event.owner_id == options[:viewer_id]
   end
 
+  # How many visible events the series of a search result has; search shows
+  # a recurring series once (SiteSearch).
+  field :recurring_count, if: ->(_n, _o, options) { options.key?(:recurring_counts) } do |event, options|
+    options[:recurring_counts][event.id]
+  end
+
   association :group, blueprint: GroupBlueprint
   association :place, blueprint: PlaceBlueprint
   association :venue, blueprint: VenueRefBlueprint

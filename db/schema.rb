@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_05_100000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_06_100000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -840,6 +840,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_100000) do
     t.index ["city"], name: "index_groups_on_city"
     t.index ["custom_domain"], name: "index_groups_on_custom_domain", unique: true, where: "(custom_domain IS NOT NULL)"
     t.index ["name"], name: "index_groups_on_name", unique: true
+    t.index ["name"], name: "index_groups_on_name_trgm", opclass: :gin_trgm_ops, using: :gin
+    t.index ["nickname"], name: "index_groups_on_nickname_trgm", opclass: :gin_trgm_ops, using: :gin
     t.index ["parent_id"], name: "index_groups_on_parent_id"
     t.index ["ref_id"], name: "index_groups_on_ref_id", where: "(ref_id IS NOT NULL)"
   end
@@ -1370,6 +1372,16 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_100000) do
     t.index ["campaign_id"], name: "index_reviews_on_campaign_id"
   end
 
+  create_table "search_logs", id: :string, force: :cascade do |t|
+    t.integer "clicked_position"
+    t.string "clicked_type"
+    t.datetime "created_at", null: false
+    t.string "keyword", null: false
+    t.jsonb "result_counts", default: {}, null: false
+    t.string "tab", null: false
+    t.index ["created_at"], name: "index_search_logs_on_created_at"
+  end
+
   create_table "shipment_items", id: :string, force: :cascade do |t|
     t.datetime "created_at", null: false
     t.string "order_item_id", null: false
@@ -1744,6 +1756,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_100000) do
     t.index ["email"], name: "index_users_on_email", unique: true
     t.index ["eth"], name: "index_users_on_eth", unique: true
     t.index ["name"], name: "index_users_on_name", unique: true
+    t.index ["name"], name: "index_users_on_name_trgm", opclass: :gin_trgm_ops, using: :gin
+    t.index ["nickname"], name: "index_users_on_nickname_trgm", opclass: :gin_trgm_ops, using: :gin
     t.index ["phone"], name: "index_users_on_phone", unique: true
     t.index ["ref_id"], name: "index_users_on_ref_id", where: "(ref_id IS NOT NULL)"
     t.index ["sol"], name: "index_users_on_sol", unique: true

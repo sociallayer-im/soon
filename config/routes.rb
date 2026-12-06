@@ -102,7 +102,9 @@ Rails.application.routes.draw do
 
       # Public discovery (homepage + global search)
       get "discover", to: "discover#index"
-      get "search",   to: "discover#search"
+      get "search",         to: "search#index"
+      get "search/suggest", to: "search#suggest"
+      post "search/click",  to: "search#click"
 
       # Before `resources :users`, or /users/by_email resolves to #show with
       # id "by_email".
