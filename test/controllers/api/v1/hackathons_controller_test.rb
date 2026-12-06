@@ -48,6 +48,11 @@ class Api::V1::HackathonsControllerTest < ActionDispatch::IntegrationTest
       assert_response :not_found
       get "/api/v1/hackathons/#{h.id}/export", headers: auth_headers(@owner)
       assert_response :not_found
+      get "/api/v1/hackathon_projects", params: { hackathon_id: h.id }
+      assert_response :not_found
+      post "/api/v1/hackathon_projects", params: { hackathon_project: { hackathon_id: h.id, title: "x" } },
+        headers: auth_headers(@member2)
+      assert_response :not_found
     end
   end
 

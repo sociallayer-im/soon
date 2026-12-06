@@ -10,7 +10,7 @@ class Api::V1::HackathonProjectsController < Api::BaseController
   # GET /api/v1/hackathon_projects?hackathon_id=&track_id=&recruiting=&status=&sort=stars|newest
   def index
     hackathon = Hackathon.find(params[:hackathon_id])
-    return render_not_found unless require_group_hackathon!(hackathon.group)
+    return unless require_group_hackathon!(hackathon.group)
     return render_not_found unless HackathonPolicy.new(current_user, hackathon).show?
 
     policy = HackathonPolicy.new(current_user, hackathon)
@@ -37,7 +37,7 @@ class Api::V1::HackathonProjectsController < Api::BaseController
 
   def create
     hackathon = Hackathon.find(project_params[:hackathon_id])
-    return render_not_found unless require_group_hackathon!(hackathon.group)
+    return unless require_group_hackathon!(hackathon.group)
 
     project = HackathonProject.new(project_params.except(:hackathon_id))
     project.hackathon = hackathon
