@@ -45,19 +45,71 @@ class Api::V1::OauthControllerTest < ActionDispatch::IntegrationTest
     assert_nil @client.accent_color
   end
 
-  test "WiConnect's standard login authorizes a signed-in user without a group membership" do
-    @client, = create_oauth_application(id: "3mz5yyvlmotv4", provider: "surf")
+  test "WiConnect's standard login authorizes only members of the Wi-Fi groups" do
+    previous_groups = ENV["SURF_GROUP_IDS"]
+    ENV["SURF_GROUP_IDS"] = "3mywjlvveoge2,3mz5yx5l5chbe"
+    @client, @secret = create_oauth_application(id: "3mz5yyvlmotv4", provider: "surf")
+    group = create_group(id: "3mywjlvveoge2", review_status: "approved")
+    other_group = create_group(id: "3mz5yx5l5chbe", review_status: "approved")
     OauthConfig.stub(:provider, "surf") do
       path = "/api/v1/oauth/authorize"
       params = authorize_params(decision: "allow", state: "resume")
       post path, params: params.merge(email: @user.email)
       assert_response :unauthorized
 
+      # A verified account alone is not a ticket onto the network.
+      assert_no_difference "OauthAuthorizationCode.count" do
+        post path, params: params, headers: auth_headers(@user)
+      end
+      assert_response :forbidden
+      assert_equal "access_denied", json_response["error"]
+
+      # A plain member, a manager and an owner all count, in either group.
+      membership = create_membership(group: group, user: @user)
       post path, params: params, headers: auth_headers(@user)
       assert_response :success
       assert json_response["code"].present?
       assert_equal "resume", json_response["state"]
+
+      manager = create_user
+      create_membership(group: other_group, user: manager, role: "manager")
+      post path, params: params, headers: auth_headers(manager)
+      assert_response :success
+
+      # Membership that ended between sign-in and the exchange stops the token.
+      post path, params: params, headers: auth_headers(@user)
+      code = json_response.fetch("code")
+      membership.update!(expires_at: 1.minute.ago)
+      post "/api/v1/oauth/token", params: {
+        grant_type: "authorization_code", code: code, redirect_uri: REDIRECT,
+        client_id: @client.client_id, client_secret: @secret, code_verifier: VERIFIER
+      }
+      assert_response :bad_request
+      assert_equal "invalid_grant", json_response["error"]
+
+      # And a refresh token stops working once the membership is gone.
+      membership.update!(expires_at: nil)
+      post path, params: params, headers: auth_headers(@user)
+      post "/api/v1/oauth/token", params: {
+        grant_type: "authorization_code", code: json_response.fetch("code"), redirect_uri: REDIRECT,
+        client_id: @client.client_id, client_secret: @secret, code_verifier: VERIFIER
+      }
+      assert_response :success
+      refresh = json_response.fetch("refresh_token")
+      membership.update!(active: false)
+      post "/api/v1/oauth/token", params: {
+        grant_type: "refresh_token", refresh_token: refresh,
+        client_id: @client.client_id, client_secret: @secret
+      }
+      assert_response :bad_request
+      assert_equal "invalid_grant", json_response["error"]
     end
+  ensure
+    ENV["SURF_GROUP_IDS"] = previous_groups
+  end
+
+  test "other clients still authorize users who are in no group" do
+    assert complete_flow["access_token"].present?
   end
 
   test "Wi-Fi admission code is single use and cannot become an OAuth session" do
