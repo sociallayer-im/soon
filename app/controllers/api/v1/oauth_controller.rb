@@ -19,6 +19,7 @@ class Api::V1::OauthController < Api::BaseController
   WICONNECT_WIFI_CALLBACK = "https://wiconnect.diaodiao.ink/auth/surf/callback".freeze
   WICONNECT_APPLICATION_ID = "3mz5yyvlmotv4".freeze
   WICONNECT_GROUP_IDS = %w[3mywjlvveoge2 3mz5yx5l5chbe].freeze
+  WIFI_MEMBERS_ONLY = "Wi-Fi is for members of the venue's groups only".freeze
 
   # Surf (which shares this database's OAuth tables) issues codes and tokens
   # with this scope for WiConnect's Wi-Fi admission on a member's email alone,
@@ -105,6 +106,7 @@ class Api::V1::OauthController < Api::BaseController
     end
 
     validated_authorize_request!(app)
+    require_wifi_member!(app, user)
     scopes = requested_scopes
     if params[:decision] == "trusted" && OauthConfig.provider != "surf" &&
        !consent_skippable?(app, scopes, OauthGrant.find_by(user: user, oauth_application: app))
@@ -228,6 +230,16 @@ class Api::V1::OauthController < Api::BaseController
       params[:state].is_a?(String) && params[:state].present? && params[:state].bytesize <= 512
   end
 
+  # WiConnect lets onto the network whoever it gets a code for. Signing in only
+  # proves the account, so its codes and tokens go to members of the Wi-Fi
+  # groups only (any role) — the same rule quick admission applies.
+  def require_wifi_member!(app, user, error: "access_denied")
+    return unless wiconnect_application?(app)
+    return if wifi_memberships(user).any?
+
+    raise OauthError.new(error, WIFI_MEMBERS_ONLY, error == "access_denied" ? :forbidden : :bad_request)
+  end
+
   def wifi_memberships(user)
     return [] unless user&.active?
 
@@ -314,6 +326,8 @@ class Api::V1::OauthController < Api::BaseController
     unless record.pkce_valid?(params[:code_verifier])
       raise OauthError.new("invalid_grant", "code_verifier does not match code_challenge")
     end
+    # Membership can end between sign-in and the exchange.
+    require_wifi_member!(app, record.user, error: "invalid_grant")
 
     access = OauthAccessToken.issue(user: record.user, application: app, scopes: record.scopes)
     refresh = OauthRefreshToken.issue(user: record.user, application: app, access_token: access)
@@ -339,6 +353,7 @@ class Api::V1::OauthController < Api::BaseController
       raise OauthError.new("invalid_grant", "refresh_token has already been used")
     end
     raise OauthError.new("invalid_grant", "refresh_token has expired") unless rt.active?
+    require_wifi_member!(app, rt.user, error: "invalid_grant")
 
     # RFC 6749 §6: a client may ask for a subset of what it was granted, and
     # MUST NOT be able to widen. Omitting scope means "the same as before".
