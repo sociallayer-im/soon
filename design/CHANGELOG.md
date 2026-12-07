@@ -2,6 +2,20 @@
 
 All notable changes to `soon/` are recorded here.
 
+## 2026-12-07 — Schedules on phones, slim schedule loading
+
+| Deployment | Backend | Frontend |
+|---|---|---|
+| sola.day | soon `main` `b0206c1` | `seastar-app@6319305` |
+| soda.fan | soon `integration/soda-merge` `2685a78` | `seastar-app@6319305` |
+
+No migrations for this work. Details: SCHEDULE.md.
+
+- List, compact and week views have phone layouts: the whole week in a 7-column strip with event dots, swipe between weeks or days, snapping day columns in the week view. Desktop is unchanged apart from a fix for overlapping host and venue text on busy week cards.
+- `GET /events/days` (`6f6cca1`) returns the local dates that have events, so the strip's dots no longer need a week of events.
+- `GET /events?view=schedule&overlap=1` (`b0206c1`) returns only what a card draws, includes multi-day events on every day they cover, and reads dates in the group's timezone when none is given.
+- A card's popup opens at once and then loads the event signed in, without the attendee list (12.5 KB → 4.7 KB).
+
 ## 2026-12-05 — WeChat Pay on sola.day, payment safety review, crypto verification fixed
 
 Changes between 2026-08-26 and 2026-12-04 are not recorded in this file.
