@@ -80,6 +80,10 @@ class Api::V1::RecurringController < Api::BaseController
       end
     end
 
+    # One notice for the series, not one per occurrence.
+    first = recurring.events.order(:start_time).first
+    EventReview.requested!(first, actor: current_user) if first&.status == "pending"
+
     render json: RecurringBlueprint.render(recurring.reload, view: :with_events), status: :created
   rescue InvalidBooking => e
     render_error(e.message)
@@ -141,6 +145,9 @@ class Api::V1::RecurringController < Api::BaseController
         end
       end
     end
+
+    submitted = events.select { |event| event.saved_change_to_status? && event.status == "pending" }.min_by(&:start_time)
+    EventReview.requested!(submitted, actor: current_user) if submitted
 
     render json: RecurringBlueprint.render(Recurring.find(params[:recurring_id]), view: :with_events)
   rescue EventCancellationInProgress, InvalidBooking => e

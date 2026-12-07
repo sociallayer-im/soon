@@ -10,6 +10,12 @@ class EventBlueprint < Blueprinter::Base
          :max_participant, :participant_count, :require_approval, :requirement_tags,
          :image_url, :recurring_id, :form_id, :created_at
 
+  # Why a pending event is held ("group", "venue"): what the submitter is
+  # waiting on, and what the reviewer is being asked about.
+  field :review_reasons, if: ->(_n, event, _o) { event.status == "pending" } do |event|
+    EventReview.reasons(event)
+  end
+
   field :city do |event|
     event[:city] if event.has_attribute?(:city)
   end

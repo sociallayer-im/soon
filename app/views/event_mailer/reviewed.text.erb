@@ -1,0 +1,11 @@
+<%= @approved ? "Your event was approved" : "Your event was not approved" %>
+
+<% if @approved %>An admin of <%= @group.display_name %> approved "<%= @event.title %>". It is published now.
+
+View event: <%= MailerHelper::WEB_URL %>/event/detail/<%= @event.id %>
+<% else %>An admin of <%= @group.display_name %> did not approve "<%= @event.title %>", and the event has been cancelled.
+<% if @reason.present? %>
+Reason: <%= @reason %>
+<% end %>
+You can create the event again with changes, or contact the group's admins.
+<% end %>

@@ -220,6 +220,7 @@ Rails.application.routes.draw do
         end
         member do
           post :approve
+          post :reject
         end
         resources :participants, only: %i[index create update destroy] do
           member do

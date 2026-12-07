@@ -9,13 +9,13 @@ class Api::V1::EventsController < Api::BaseController
   # drafts/private events from anonymous viewers.
   skip_before_action :authenticate!, only: %i[index show days]
   before_action :authenticate_optional!, only: %i[index show days]
-  before_action :set_event, only: %i[show update destroy approve]
+  before_action :set_event, only: %i[show update destroy approve reject]
   before_action :refuse_oauth_payment_effects!, only: %i[create destroy]
 
   # Third-party apps acting for the user (design/SOCIAL_PROFILE.md §8.5).
   # Tickets and payments are not part of events:write.
   oauth_scope "events:read",  only: %i[index show days]
-  oauth_scope "events:write", only: %i[create update destroy approve]
+  oauth_scope "events:write", only: %i[create update destroy approve reject]
 
   # GET /api/v1/events — the browse/schedule listing.
   # Filters: group_id (TSID or slug), collection (upcoming|past|ongoing),
@@ -124,6 +124,7 @@ class Api::V1::EventsController < Api::BaseController
       create_nested_tickets!(event, params[:tickets], event.group_id)
     end
     notify_group_admins_of_submission(event)
+    EventReview.requested!(event, actor: current_user, mail: false)
     render json: EventBlueprint.render(event), status: :created
   rescue InvalidChild, InvalidBooking => e
     render_error(e.message)
@@ -148,6 +149,9 @@ class Api::V1::EventsController < Api::BaseController
       end
       if @event.save
         apply_group_ticket_designation!(@event)
+        # A draft just submitted, or a published event moved into a venue
+        # that asks for approval: the reviewers hear about it now.
+        EventReview.requested!(@event, actor: current_user) if @event.saved_change_to_status? && @event.status == "pending"
         notify_attendees_of_update if calendar_relevant_change?
         if @event.saved_change_to_max_participant? || @event.saved_change_to_venue_id? || @event.saved_change_to_status?
           @event.promote_waitlist!(initiator: current_user)
@@ -175,6 +179,8 @@ class Api::V1::EventsController < Api::BaseController
     managed = current_user.memberships.where(role: %w[manager owner]).select(:group_id)
     scope = Event.list_columns.includes(:group, :place, :venue, :owner, :track, tickets: :payment_methods)
                  .where(status: "pending", group_id: managed).order(:start_time)
+    # An event that ended while it waited can no longer be usefully approved.
+    scope = scope.where("events.end_time > ?", Time.current)
     # ?group_id= (TSID or handle) narrows the inbox to one community — the
     # community page's "Pending Requests" button. Still intersected with the
     # caller's managed groups, so naming someone else's group yields nothing.
@@ -189,8 +195,17 @@ class Api::V1::EventsController < Api::BaseController
   def approve
     authorize @event
     return render_error("event is not pending approval") unless @event.status == "pending"
-    @event.update!(status: "published")
+    EventReview.approve!(@event, reviewer: current_user)
     render json: EventBlueprint.render(@event)
+  end
+
+  # POST /api/v1/events/:id/reject { reason } — group manager turns a pending
+  # event down. It is cancelled; the submitter is told, with the reason.
+  def reject
+    authorize @event, :approve?
+    return render_error("event is not pending approval") unless @event.status == "pending"
+    EventReview.reject!(@event, reviewer: current_user, reason: params[:reason])
+    render json: EventBlueprint.render(@event.reload)
   end
 
   private
