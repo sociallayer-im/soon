@@ -227,6 +227,7 @@ Rails.application.routes.draw do
         collection do
           get :pending_approval
           get :tag_suggestions
+          get :days
         end
         member do
           post :approve

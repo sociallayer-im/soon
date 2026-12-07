@@ -56,6 +56,39 @@ class EventBrowseTest < ActionDispatch::IntegrationTest
     assert_equal [ ended.id ], json_response["data"].map { |e| e["id"] }
   end
 
+  # The schedule's day strip marks days with events from these dates alone.
+  test "days lists the local dates events start on, with the schedule's filters" do
+    owner = create_user
+    group = create_group(owner: owner, timezone: "Asia/Shanghai")
+    tz = ActiveSupport::TimeZone["Asia/Shanghai"]
+    at = ->(s) { tz.parse(s) }
+    late = create_event(group: group, owner: owner, start_time: at.("2026-12-08 23:30"), end_time: at.("2026-12-08 23:50"))
+    create_event(group: group, owner: owner, start_time: at.("2026-12-08 10:00"), end_time: at.("2026-12-08 11:00"))
+    create_event(group: group, owner: owner, start_time: at.("2026-12-10 10:00"), end_time: at.("2026-12-12 10:00"))
+    create_event(group: group, owner: owner, start_time: at.("2026-12-11 10:00"), end_time: at.("2026-12-11 11:00"), status: "draft")
+    create_event(group: group, owner: owner, start_time: at.("2026-12-20 10:00"), end_time: at.("2026-12-20 11:00"))
+    window = { group_id: group.id, start_date: "2026-12-07", end_date: "2026-12-13", timezone: "Asia/Shanghai" }
+
+    get "/api/v1/events/days", params: window
+    assert_response :success
+    # 23:30 in Shanghai is 15:30 UTC: still the 8th locally. Drafts and
+    # events outside the window are left out.
+    assert_equal %w[2026-12-08 2026-12-10], json_response["days"]
+
+    get "/api/v1/events/days", params: window.merge(skip_multi_day: 1)
+    assert_equal %w[2026-12-08], json_response["days"]
+
+    viewer = create_user
+    create_participant(event: late, user: viewer)
+    get "/api/v1/events/days", params: window.merge(joined: 1), headers: auth_headers(viewer)
+    assert_equal %w[2026-12-08], json_response["days"]
+    get "/api/v1/events/days", params: window.merge(joined: 1)
+    assert_equal [], json_response["days"]
+
+    get "/api/v1/events/days", params: window.merge(end_date: "2027-03-01")
+    assert_response :bad_request
+  end
+
   test "filters: search_title, tags, track, venue, pinned, skip_recurring" do
     owner = create_user
     group = create_group(owner: owner)

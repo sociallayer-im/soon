@@ -9,14 +9,14 @@ class Api::V1::EventsController < Api::BaseController
 
   # Event browsing/pages are public — EventPolicy/visible_to still hide
   # drafts/private events from anonymous viewers.
-  skip_before_action :authenticate!, only: %i[index show tag_suggestions]
-  before_action :authenticate_optional!, only: %i[index show tag_suggestions]
+  skip_before_action :authenticate!, only: %i[index show tag_suggestions days]
+  before_action :authenticate_optional!, only: %i[index show tag_suggestions days]
   before_action :set_event, only: %i[show update destroy approve]
   before_action :refuse_oauth_payment_effects!, only: %i[create destroy]
 
   # Third-party apps acting for the user (design/SOCIAL_PROFILE.md §8.5).
   # Tickets and payments are not part of events:write.
-  oauth_scope "events:read",  only: %i[index show]
+  oauth_scope "events:read",  only: %i[index show days]
   oauth_scope "events:write", only: %i[create update destroy approve]
 
   # GET /api/v1/events — the browse/schedule listing.
@@ -56,6 +56,33 @@ class Api::V1::EventsController < Api::BaseController
       candidates &= still_visible
     end
     render json: { data: candidates }
+  end
+
+  # GET /api/v1/events/days?group_id=&start_date=&end_date=&timezone=
+  # The local dates (in `timezone`) on which events start, for the schedule's
+  # day strip to mark days that have events without loading the events.
+  # Takes #index's filters, the same visibility rules, and the two filters the
+  # schedule applies itself: joined=1 (the viewer is attending) and
+  # skip_multi_day=1. The window is capped at MAX_DAYS_RANGE.
+  MAX_DAYS_RANGE = 62
+
+  def days
+    zone = ActiveSupport::TimeZone[params[:timezone].to_s] || Time.zone
+    from = (zone.parse(params[:start_date].to_s) rescue nil)
+    to = (zone.parse(params[:end_date].to_s) rescue nil)
+    if from.nil? || to.nil? || to < from || (to.to_date - from.to_date) > MAX_DAYS_RANGE
+      return render_error("start_date and end_date are required, at most #{MAX_DAYS_RANGE} days apart", status: :bad_request)
+    end
+
+    cache_when_anonymous!(max_age: 30)
+    scope = apply_filters(Event.visible_to(current_user)).with_track_access(current_user).unscope(:order)
+    local = ->(column) { "(events.#{column} AT TIME ZONE 'UTC' AT TIME ZONE #{Event.connection.quote(zone.tzinfo.name)})::date" }
+    if params[:joined].present?
+      scope = current_user ? scope.where(id: current_user.participants.where(status: "attending").select(:event_id)) : scope.none
+    end
+    scope = scope.where("#{local.(:start_time)} = #{local.(:end_time)}") if params[:skip_multi_day].present?
+
+    render json: { days: scope.distinct.pluck(Arel.sql("to_char(#{local.(:start_time)}, 'YYYY-MM-DD')")).sort }
   end
 
   # GET /api/v1/events/:id
