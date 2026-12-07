@@ -83,9 +83,9 @@ module HandleName
   # Kept in step with the name inside the same transaction as the save, so a
   # registry row can never outlive the name it records.
   #
-  # An item can arrive here holding more than one row: UserMerger repoints the
-  # absorbed account's row at the survivor (user_merger.rb), so a merge of two
-  # named accounts leaves two. Whichever is kept, the others are deleted —
+  # An item can arrive here holding more than one row (older merges repointed
+  # the absorbed account's row at the survivor). Whichever is kept, the others
+  # are deleted —
   # picking `.first` and leaving the rest would mean a stale row still holding
   # a handle nobody is called, blocking it for everyone, and which row that was
   # would depend on insertion order.

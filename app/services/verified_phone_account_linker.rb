@@ -23,7 +23,10 @@ class VerifiedPhoneAccountLinker
       carry["social_links"] = from.social_links.to_h.merge(into.social_links.to_h)
       # Never silently discard or transfer platform administration rights.
       raise Conflict, "管理员账号请联系管理员处理关联" if from.permissions.present?
-      UserMerger.call(from: from, into: into)
+      # Conflicts were refused above, so the phone account keeps whatever both
+      # hold; `carry` then fills in what only `from` had.
+      UserMerger.call(from: from, into: into, name: :into,
+                      **UserMerger::IDENTITIES.keys.index_with(:into))
       into.update!(carry)
       GroupInvite.auto_accept_ticket_invites_for(into)
       GroupInvite.auto_accept_phone_invites_for(into)
