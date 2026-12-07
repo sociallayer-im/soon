@@ -89,6 +89,47 @@ class EventBrowseTest < ActionDispatch::IntegrationTest
     assert_response :bad_request
   end
 
+  test "the schedule view carries only what a card draws" do
+    owner = create_user
+    group = create_group(owner: owner)
+    track = create_track(group: group)
+    event = create_event(group: group, owner: owner, track_id: track.id, tags: ["dev"])
+    viewer = create_user
+    create_participant(event: event, user: viewer)
+
+    get "/api/v1/events", params: { group_id: group.id, view: "schedule" }, headers: auth_headers(viewer)
+    assert_response :success
+    row = json_response["data"].first
+    assert_equal event.id, row["id"]
+    assert_equal({ "id" => track.id, "title" => track.title }, row["track"])
+    assert_equal %w[id image_url name nickname], row["owner"].keys.sort
+    assert row["is_attending"]
+    %w[group tickets ticket_price content image_url participant_count].each do |key|
+      assert_not row.key?(key), "#{key} is not part of a schedule card"
+    end
+  end
+
+  # A schedule asks for the days it shows: an event that began earlier but is
+  # still on belongs to them too.
+  test "overlap keeps multi-day events that started before the window, and days covers each day" do
+    owner = create_user
+    group = create_group(owner: owner, timezone: "Asia/Shanghai")
+    tz = ActiveSupport::TimeZone["Asia/Shanghai"]
+    long = create_event(group: group, owner: owner, start_time: tz.parse("2026-12-09 10:00"), end_time: tz.parse("2026-12-11 18:00"))
+    create_event(group: group, owner: owner, start_time: tz.parse("2026-12-08 10:00"), end_time: tz.parse("2026-12-08 11:00"))
+    day = { group_id: group.id, start_date: "2026-12-10", end_date: "2026-12-10" }
+
+    get "/api/v1/events", params: day.merge(view: "schedule")
+    assert_empty json_response["data"], "without overlap only starts count"
+
+    # No timezone given: the group's applies.
+    get "/api/v1/events", params: day.merge(view: "schedule", overlap: 1)
+    assert_equal [ long.id ], json_response["data"].map { |e| e["id"] }
+
+    get "/api/v1/events/days", params: { group_id: group.id, start_date: "2026-12-07", end_date: "2026-12-13", overlap: 1 }
+    assert_equal %w[2026-12-08 2026-12-09 2026-12-10 2026-12-11], json_response["days"]
+  end
+
   test "filters: search_title, tags, track, venue, pinned, skip_recurring" do
     owner = create_user
     group = create_group(owner: owner)

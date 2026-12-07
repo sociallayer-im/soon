@@ -24,12 +24,25 @@ class Api::V1::EventsController < Api::BaseController
   # starred_id (each of the last four accepts a TSID or username). Anonymous
   # → public events; with a token the response also carries
   # is_attending/is_starred/is_owner flags.
+  #
+  # view=schedule renders ScheduleEventBlueprint: only what a schedule card
+  # draws, without the group and ticket preloads.
   def index
     cache_when_anonymous!(max_age: 30)
+    if params[:view] == "schedule"
+      scope = Event.select(*SCHEDULE_COLUMNS.map { |c| Event.arel_table[c] })
+                   .includes(:place, :venue, :owner, :track).visible_to(current_user)
+      return render_collection apply_filters(scope).with_track_access(current_user),
+        blueprint: ScheduleEventBlueprint, **personalization_options
+    end
+
     scope = Event.list_columns.includes(:group, :place, :venue, :owner, :track, tickets: :payment_methods).visible_to(current_user)
     scope = apply_filters(scope).with_track_access(current_user)
     render_collection scope, blueprint: EventBlueprint, **personalization_options
   end
+
+  SCHEDULE_COLUMNS = %w[id title start_time end_time timezone tags pinned recurring_id external_url
+                        meeting_url group_id owner_id track_id venue_id place_id].freeze
 
   # GET /api/v1/events/days?group_id=&start_date=&end_date=&timezone=
   # The local dates (in `timezone`) on which events start, for the schedule's
@@ -40,7 +53,7 @@ class Api::V1::EventsController < Api::BaseController
   MAX_DAYS_RANGE = 62
 
   def days
-    zone = ActiveSupport::TimeZone[params[:timezone].to_s] || Time.zone
+    zone = filter_zone
     from = (zone.parse(params[:start_date].to_s) rescue nil)
     to = (zone.parse(params[:end_date].to_s) rescue nil)
     if from.nil? || to.nil? || to < from || (to.to_date - from.to_date) > MAX_DAYS_RANGE
@@ -55,7 +68,20 @@ class Api::V1::EventsController < Api::BaseController
     end
     scope = scope.where("#{local.(:start_time)} = #{local.(:end_time)}") if params[:skip_multi_day].present?
 
-    render json: { days: scope.distinct.pluck(Arel.sql("to_char(#{local.(:start_time)}, 'YYYY-MM-DD')")).sort }
+    unless params[:overlap].present?
+      return render json: { days: scope.distinct.pluck(Arel.sql("to_char(#{local.(:start_time)}, 'YYYY-MM-DD')")).sort }
+    end
+
+    # Every day of the window an event covers, not just the one it starts on.
+    window = "#{Event.connection.quote(from.to_date)}::date AND #{Event.connection.quote(to.to_date)}::date"
+    covered = Event.connection.select_values(<<~SQL)
+      SELECT DISTINCT to_char(d, 'YYYY-MM-DD') FROM (#{scope.select(:start_time, :end_time).to_sql}) e,
+        generate_series(GREATEST(#{local.(:start_time).sub("events.", "e.")}, #{Event.connection.quote(from.to_date)}::date),
+                        LEAST(#{local.(:end_time).sub("events.", "e.")}, #{Event.connection.quote(to.to_date)}::date),
+                        interval '1 day') AS d
+      WHERE d::date BETWEEN #{window}
+    SQL
+    render json: { days: covered.sort }
   end
 
   # GET /api/v1/events/:id
@@ -184,9 +210,18 @@ class Api::V1::EventsController < Api::BaseController
 
   # Narrows the browse scope by the request's filter params. Invalid dates are
   # ignored rather than 422ing — a bad filter degrades to "unfiltered".
+  # The zone date filters are read in: ?timezone=, else the filtered group's,
+  # else UTC — so a schedule can ask before it has loaded its group.
+  def filter_zone
+    ActiveSupport::TimeZone[params[:timezone].to_s] ||
+      (params[:group_id].present? && ActiveSupport::TimeZone[(@filter_group ||= Group.resolve!(params[:group_id])).timezone.to_s]) ||
+      Time.zone
+  end
+
   def apply_filters(scope)
     if params[:group_id].present?
-      scope = scope.where(group_id: Group.resolve!(params[:group_id]).event_group_ids)
+      @filter_group ||= Group.resolve!(params[:group_id])
+      scope = scope.where(group_id: @filter_group.event_group_ids)
       # Group browsing and schedules omit unlisted events even for managers.
       scope = scope.where("events.visibility IS DISTINCT FROM ?", "unlisted")
     elsif current_user && params[:owner_id].blank? && params[:attendee_id].blank?
@@ -249,12 +284,15 @@ class Api::V1::EventsController < Api::BaseController
 
     # Date-window filter, interpreted in the request's timezone (else UTC) so
     # "events on the 16th" means the 16th where the viewer/group is.
-    zone = ActiveSupport::TimeZone[params[:timezone].to_s] || Time.zone
+    # overlap=1 keeps events that started before the window but are still on
+    # in it (a schedule's multi-day events); otherwise the window is on start.
+    zone = filter_zone
     if params[:start_date].present? && (from = zone.parse(params[:start_date].to_s) rescue nil)
-      scope = scope.where("start_time >= ?", from.beginning_of_day)
+      column = params[:overlap].present? ? "end_time" : "start_time"
+      scope = scope.where("events.#{column} >= ?", from.beginning_of_day)
     end
     if params[:end_date].present? && (to = zone.parse(params[:end_date].to_s) rescue nil)
-      scope = scope.where("start_time <= ?", to.end_of_day)
+      scope = scope.where("events.start_time <= ?", to.end_of_day)
     end
 
     scope
