@@ -56,6 +56,6 @@ class UserMergerTeamTest < ActiveSupport::TestCase
     create_team(group: @group, users: [ @from ])
 
     assert_nothing_raised { @into.merge_account(@from, name: :self, email: :self) }
-    assert_not User.exists?(@from.id)
+    assert @from.reload.deprecated?
   end
 end

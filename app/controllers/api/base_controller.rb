@@ -144,6 +144,8 @@ class Api::BaseController < ActionController::API
       return false
     end
 
+    return false unless token.user&.active?
+
     @oauth_token = token
     @current_user = token.user
     true
@@ -219,12 +221,16 @@ class Api::BaseController < ActionController::API
   # logged out the moment api.sola.day switches over. `users.ref_id` holds the
   # legacy integer id (populated by script/migrate_from_sails.rb) and carries a
   # partial index. Remove once legacy tokens have aged out.
+  # A deactivated account (User#deprecate!, or absorbed by a merge) resolves
+  # to nobody: the tokens it already holds stop working.
   def user_from_payload(payload)
-    if (id = payload["user_id"]).present?
-      User.find_by(id: id)
-    elsif (legacy_id = payload["id"]).present?
-      User.find_by(ref_id: legacy_id.to_s)
-    end
+    user =
+      if (id = payload["user_id"]).present?
+        User.find_by(id: id)
+      elsif (legacy_id = payload["id"]).present?
+        User.find_by(ref_id: legacy_id.to_s)
+      end
+    user if user&.active?
   end
 
   def current_user

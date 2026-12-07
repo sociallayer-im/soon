@@ -21,13 +21,14 @@ class User < ApplicationRecord
   has_many :created_badges, class_name: "Badge", foreign_key: "creator_id", dependent: :destroy
 
   # OAuth. Every one of these carries a live FK to users, so without
-  # `dependent:` a UserMerger run on anyone who has ever authorized an app dies
-  # with ActiveRecord::InvalidForeignKey.
+  # `dependent:` deleting a user who has ever authorized an app dies with
+  # ActiveRecord::InvalidForeignKey.
   #
-  # Consents and credentials are destroyed rather than repointed on purpose: a
-  # merge must not hand a third party access to the surviving account. The
-  # applications the user *owns* are repointed instead (UserMerger), since a
-  # developer's clients should follow the developer.
+  # A merge leaves consents and credentials on the absorbed account, where
+  # they stop working with it, rather than repointing them: a merge must not
+  # hand a third party access to the surviving account. The applications the
+  # user *owns* are repointed instead (UserMerger), since a developer's clients
+  # should follow the developer.
   has_many :oauth_applications, foreign_key: "owner_id", dependent: :destroy
   has_many :oauth_grants, dependent: :destroy
   has_many :oauth_access_tokens, dependent: :destroy
@@ -99,7 +100,55 @@ class User < ApplicationRecord
     errors.add(:base, "must have an email, eth, sol, or wechat identity")
   end
 
-  # Folds `other` into this account and destroys `other`. Internal only (no
+  # Profile keys in `data` that #deprecate! clears: what a profile page shows
+  # about the person. Settings (locale, visibility, notification preferences)
+  # stay.
+  DEPRECATED_DATA_KEYS = %w[cover_image_url city introduction interests frequent_space_ids
+                            public_links contact].freeze
+
+  # `active: false` is a deactivated account: it can no longer sign in (every
+  # sign-in path ends in AuthController#render_token, which refuses it), any
+  # token it already holds stops working (BaseController#user_from_payload,
+  # OAuth access and refresh tokens), and it is left out of search and user
+  # lists. Set by #deprecate!, and on the absorbed account by #merge_account.
+  def deprecated? = !active?
+
+  # Soft account deletion. The account row stays, and so does everything it
+  # took part in (events, registrations, orders, posts — no other table's rows
+  # change), but:
+  #   - its public face is wiped: handle and nickname, avatar and cover, bio,
+  #     social links and profile fields, wallet addresses. The handle is freed
+  #     for anyone to take; links to the profile fall back to its id.
+  #   - it can never sign in again. Its email, phone and WeChat ids stay on the
+  #     row, so signing in with them is refused rather than creating a fresh
+  #     account (wallets are cleared, so a wallet sign-in would start a new one).
+  #   - every group it owns is frozen (as GroupsController#freeze does).
+  # Internal only (console/runner); not reversible by any API.
+  def deprecate!
+    transaction do
+      lock!
+      Group.where(id: memberships.where(role: "owner").select(:group_id), active: true)
+           .find_each { |group| group.update!(active: false) }
+      Domain.where(item_type: "User", item_id: id).delete_all
+
+      self.active = false
+      self.name = nil
+      self.nickname = nil
+      self.image_url = nil
+      self.bio = nil
+      self.social_links = {}
+      self.eth = nil
+      self.sol = nil
+      self.data = data.to_h.except(*DEPRECATED_DATA_KEYS)
+      # A wallet-only account has no sign-in identity left, which the
+      # validation otherwise insists on; this one is never signing in again.
+      save!(validate: false)
+    end
+    self
+  end
+
+  # Folds `other` into this account; `other` stays as a deactivated record
+  # that can no longer sign in (see #deprecated?). Internal only (no
   # API): run from a console or runner. Events, registrations, tickets and
   # orders, memberships (and so groups), badges, posts, messages and the rest
   # all move here; see UserMerger for exactly what moves and what does not.

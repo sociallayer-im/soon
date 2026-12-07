@@ -213,6 +213,8 @@ class Api::V1::OauthController < Api::BaseController
       raise OauthError.new("invalid_grant", "code_verifier does not match code_challenge")
     end
 
+    raise OauthError.new("invalid_grant", "The account has been deactivated") if record.user.deprecated?
+
     access = OauthAccessToken.issue(user: record.user, application: app, scopes: record.scopes)
     refresh = OauthRefreshToken.issue(user: record.user, application: app, access_token: access)
 
@@ -237,6 +239,7 @@ class Api::V1::OauthController < Api::BaseController
       raise OauthError.new("invalid_grant", "refresh_token has already been used")
     end
     raise OauthError.new("invalid_grant", "refresh_token has expired") unless rt.active?
+    raise OauthError.new("invalid_grant", "The account has been deactivated") if rt.user.deprecated?
 
     # RFC 6749 §6: a client may ask for a subset of what it was granted, and
     # MUST NOT be able to widen. Omitting scope means "the same as before".
@@ -325,6 +328,7 @@ class Api::V1::OauthController < Api::BaseController
       raise OauthError.new("invalid_token", "Invalid or expired access token", :unauthorized)
     end
     raise OauthError.new("invalid_token", "Application is disabled", :unauthorized) unless at.oauth_application.status == "active"
+    raise OauthError.new("invalid_token", "The account has been deactivated", :unauthorized) if at.user.deprecated?
     at
   end
 

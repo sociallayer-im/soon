@@ -1,7 +1,9 @@
 # Folds one account into another: everything `from` owns or took part in moves
 # onto `into`, the two accounts' sign-in identities and profile become one, and
-# `from` is destroyed. Internal and irreversible — there is no API for it; run
-# it from a console or runner as `into.merge_account(from, ...)` (User).
+# `from` is kept as a deactivated record (User#deprecated?): it can no longer
+# sign in, and is otherwise left as it is. Internal and irreversible — there
+# is no API for it; run it from a console or runner as
+# `into.merge_account(from, ...)` (User).
 #
 # Choices. Where both accounts hold a value that only one account may keep,
 # the caller says which one survives, and nothing is touched until every such
@@ -12,15 +14,16 @@
 # `wechat` is one choice for all four WeChat columns (openid, unionid, mini and
 # web openid): they are one WeChat identity and are kept or dropped together.
 # Where only one account has a value, it is kept without asking. The values
-# not kept are gone — they cannot stay on a destroyed account, and no other
-# account may hold them.
+# not kept are gone — they are cleared from `from` too, and no other account
+# may hold them.
 #
 # Profile: `into` wins; whatever it lacks (nickname, avatar, bio, ref_id, a
 # social link, a `data` key) is filled in from `from`.
 #
 # Deliberately not carried over:
-#   - OAuth consents and tokens: destroyed with `from` (see User), because a
-#     merge must not hand a third party access to the surviving account.
+#   - OAuth consents and tokens: they stay on `from` and stop working with
+#     it, because a merge must not hand a third party access to the surviving
+#     account.
 #   - Platform admin (`admin`, `permissions`): `into` keeps its own. Merging
 #     must never be a way to gain privileges.
 #   - Federation keys (`fed_*` on users): `into` keeps its own actor; remote
@@ -69,7 +72,7 @@ class UserMerger
       @into.lock!
       move_data
       move_identity_and_profile(identities, name)
-      @from.reload.destroy!
+      @from.update_columns(active: false, updated_at: Time.current)
     end
 
     @into.reload

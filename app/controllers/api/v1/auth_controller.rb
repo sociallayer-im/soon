@@ -440,8 +440,12 @@ class Api::V1::AuthController < Api::BaseController
   # `into` must carry no WeChat identity of its own: overwriting one would aim
   # a different person's next WeChat login at this account, and refusing to
   # move ours would leave the duplicate we're here to prevent.
+  #
+  # Nor may `into` be deactivated: its sign-in would be refused after the
+  # throwaway account had already been dropped.
   def mergeable?(from, into)
-    (from.wechat_openid.present? || from.wechat_unionid.present? || from.wechat_web_openid.present?) &&
+    !into.deprecated? &&
+      (from.wechat_openid.present? || from.wechat_unionid.present? || from.wechat_web_openid.present?) &&
       from.name.blank? &&
       into.wechat_openid.blank? && into.wechat_unionid.blank? && into.wechat_web_openid.blank?
   end
@@ -557,7 +561,12 @@ class Api::V1::AuthController < Api::BaseController
 
   # `merged` tells the caller its session just became a DIFFERENT account, so
   # the client must replace its stored token rather than keep the one it sent.
+  #
+  # Every sign-in path ends here, so this is where a deactivated account
+  # (User#deprecate!, or absorbed by a merge) is turned away.
   def render_token(user, merged: false)
+    return render_error("This account has been deactivated", status: :forbidden) if user.deprecated?
+
     user.update(last_signin_at: Time.current)
     token = JwtService.encode({ "user_id" => user.id })
     payload = { token: token, user: { id: user.id, email: user.email, name: user.name } }
