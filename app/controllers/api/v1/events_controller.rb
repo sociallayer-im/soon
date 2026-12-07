@@ -278,8 +278,13 @@ class Api::V1::EventsController < Api::BaseController
     scope = scope.where(category: params[:category]) if params[:category].present?
     scope = scope.where(pinned: true)                if params[:pinned].present?
     scope = scope.where(recurring_id: nil)           if params[:skip_recurring].present?
+    # Title search uses the global search's matching (short Latin keywords
+    # match whole words). With no collection it searches upcoming and ended
+    # together, ranked like global search: upcoming first, best match first.
     if params[:search_title].present?
-      scope = scope.where("title ILIKE ?", "%#{Event.sanitize_sql_like(params[:search_title])}%")
+      search = SiteSearch.new(params[:search_title])
+      scope = search.match_titles(scope)
+      scope = scope.reorder(search.event_order) if params[:collection].blank?
     end
     scope = scope.where("events.tags @> ARRAY[?]::varchar[]", params[:tag].to_s.strip) if params[:tag].present?
     if params[:tags].present?
