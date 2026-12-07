@@ -5,8 +5,12 @@ module EventPublication
 
   private
 
+  # Holds an event for review (status "pending") when someone who does not
+  # manage the group publishes it and either the group or the chosen venue
+  # asks for approval. "Publishes" is a new non-draft event or a draft being
+  # published; for the venue rule it is also a published event being moved
+  # into such a venue — the venue's approval is about using the venue.
   def apply_publication_review(event, requested_status = event.status)
-    return unless event.new_record? || event.will_save_change_to_status?
     return unless event.group
     return if GroupPolicy.new(current_user, event.group).manage?
 
@@ -16,10 +20,18 @@ module EventPublication
     previous_status = event.status_in_database
     if event.persisted? && previous_status == "pending"
       event.status = previous_status
-    elsif event.group&.require_event_approval &&
-        (event.new_record? || previous_status != "published") && requested_status != "draft"
-      event.status = "pending"
+      return
     end
+    return if requested_status == "draft" || event.status == "draft"
+
+    # On this line anything not currently published (draft, archived, closed)
+    # going public is a submission, not only a draft being published.
+    publishing = event.new_record? || previous_status != "published"
+    moving_in = previous_status == "published" && event.will_save_change_to_venue_id?
+    venue_asks = (publishing || moving_in) && event.venue_id.present? &&
+      Venue.where(id: event.venue_id, require_approval: true).exists?
+
+    event.status = "pending" if (publishing && event.group.require_event_approval) || venue_asks
   end
 
   # Call inside the booking transaction. The venue lock lasts through the write.

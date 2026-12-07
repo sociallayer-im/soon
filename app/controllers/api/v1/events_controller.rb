@@ -11,13 +11,13 @@ class Api::V1::EventsController < Api::BaseController
   # drafts/private events from anonymous viewers.
   skip_before_action :authenticate!, only: %i[index show tag_suggestions days]
   before_action :authenticate_optional!, only: %i[index show tag_suggestions days]
-  before_action :set_event, only: %i[show update destroy approve]
+  before_action :set_event, only: %i[show update destroy approve reject]
   before_action :refuse_oauth_payment_effects!, only: %i[create destroy]
 
   # Third-party apps acting for the user (design/SOCIAL_PROFILE.md §8.5).
   # Tickets and payments are not part of events:write.
   oauth_scope "events:read",  only: %i[index show days]
-  oauth_scope "events:write", only: %i[create update destroy approve]
+  oauth_scope "events:write", only: %i[create update destroy approve reject]
 
   # GET /api/v1/events — the browse/schedule listing.
   # Filters: group_id (TSID or slug), collection (upcoming|past|ongoing),
@@ -185,9 +185,13 @@ class Api::V1::EventsController < Api::BaseController
       if (err = reference_error(@event))
         return render_error(err)
       end
-      prior_roles = SiteNotifications.role_links(@event) if params.key?(:event_roles)
+      # The role list is replaced only for someone who may manage roles: a
+      # speaker edits the event, and a role list sent along with that edit is
+      # left alone rather than failing the whole save (EventPolicy#manage_roles?).
+      replace_roles = params.key?(:event_roles) && EventPolicy.new(current_user, @event).manage_roles?
+      prior_roles = SiteNotifications.role_links(@event) if replace_roles
       @event.save!
-      if params.key?(:event_roles)
+      if replace_roles
         @event.event_roles.destroy_all
         create_nested_roles!(@event, params[:event_roles])
         SiteNotifications.roles_changed(@event, prior_roles, actor: current_user)
@@ -222,6 +226,8 @@ class Api::V1::EventsController < Api::BaseController
     managed = current_user.memberships.active.where(role: %w[manager owner]).select(:group_id)
     scope = Event.list_columns.includes(:group, :place, :venue, :owner, :track, :event_roles, tickets: :payment_methods)
                  .where(status: "pending", group_id: managed).order(:start_time)
+    # An event that ended while it waited can no longer be usefully approved.
+    scope = scope.where("events.end_time > ?", Time.current)
     # ?group_id= (TSID or handle) narrows the inbox to one community — the
     # community page's "Pending Requests" button. Still intersected with the
     # caller's managed groups, so naming someone else's group yields nothing.
@@ -240,6 +246,15 @@ class Api::V1::EventsController < Api::BaseController
       @event.update!(status: "published")
     end
     render json: EventBlueprint.render(@event)
+  end
+
+  # POST /api/v1/events/:id/reject { reason } — group manager turns a pending
+  # event down. It is cancelled; the submitter is told, with the reason.
+  def reject
+    authorize @event, :approve?
+    return render_error("event is not pending approval") unless @event.status == "pending"
+    EventReview.reject!(@event, reviewer: current_user, reason: params[:reason])
+    render json: EventBlueprint.render(@event.reload)
   end
 
   private

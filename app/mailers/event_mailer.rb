@@ -61,6 +61,18 @@ class EventMailer < ApplicationMailer
     mail(to: recipient, subject: "#{action} — #{@event.title}")
   end
 
+  # Tells whoever submitted an event what the group's reviewer decided.
+  def reviewed(event_id:, approved:, recipient:, reason: nil)
+    @event = Event.find(event_id)
+    @group = @event.group
+    @approved = approved
+    @reason = reason
+    return if recipient.blank?
+
+    subject = approved ? "Approved — #{@event.title}" : "Not approved — #{@event.title}"
+    mail(to: recipient, subject:)
+  end
+
   # An event was cancelled — the .ics carries STATUS:CANCELLED so calendars drop it.
   def cancelled(event_id:, recipient:, recipient_user_id: nil)
     @event = Event.find(event_id)

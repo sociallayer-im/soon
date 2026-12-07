@@ -39,6 +39,9 @@ class Api::V1::PopupCityApplicationTest < ActionDispatch::IntegrationTest
 
   test "an admin sees pending requests and approves one: on the homepage, owner told in app and by mail" do
     group = create_with_details
+    # On this line a new group waits for the platform's own review first; its
+    # pop-up city request is listed once the group itself is live.
+    group.update_columns(active: true)
 
     get "/api/v1/groups/popup_city_applications", headers: auth_headers(@admin)
     assert_includes json_response["data"].map { |g| g["id"] }, group.id

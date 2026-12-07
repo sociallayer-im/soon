@@ -252,7 +252,7 @@ class Api::V1::MembershipsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "manager", membership.role, "toggling a preference must not touch the role"
   end
 
-  test "an owner can mute an admin's notifications for them" do
+  test "an owner cannot change another admin's notification preference" do
     owner = create_user
     manager = create_user
     group = create_group(owner: owner)
@@ -262,8 +262,8 @@ class Api::V1::MembershipsControllerTest < ActionDispatch::IntegrationTest
     patch "/api/v1/groups/#{group.id}/memberships/#{membership.id}",
       params: { membership: { admin_notification: false } }, headers: auth_headers(owner)
 
-    assert_response :success
-    assert_not membership.reload.admin_notification
+    assert_response :forbidden
+    assert membership.reload.admin_notification, "the preference belongs to the manager"
   end
 
   test "a member cannot set admin_notification on someone else's membership" do
@@ -295,7 +295,7 @@ class Api::V1::MembershipsControllerTest < ActionDispatch::IntegrationTest
     assert_response :forbidden
   end
 
-  test "role and admin_notification can be set in one request" do
+  test "a role change carrying someone else's notification preference is refused whole" do
     owner = create_user
     member = create_user
     group = create_group(owner: owner)
@@ -305,10 +305,10 @@ class Api::V1::MembershipsControllerTest < ActionDispatch::IntegrationTest
     patch "/api/v1/groups/#{group.id}/memberships/#{membership.id}",
       params: { membership: { role: "member", admin_notification: false } }, headers: auth_headers(owner)
 
-    assert_response :success
+    assert_response :forbidden
     membership.reload
-    assert_equal "member", membership.role
-    assert_not membership.admin_notification
+    assert_equal "manager", membership.role
+    assert membership.admin_notification
   end
 
   test "an update naming no attribute is a 422, not a silent success" do

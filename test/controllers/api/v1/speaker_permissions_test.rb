@@ -3,6 +3,7 @@ require "test_helper"
 # A speaker edits the event they speak at, but not its tickets, coupons or
 # roles (EventPolicy#manage_tickets? / #manage_roles?). A co-host does all of it.
 class Api::V1::SpeakerPermissionsTest < ActionDispatch::IntegrationTest
+  include ContentSafetyTestGateway
   def setup
     @owner = create_user
     @group = create_group(owner: @owner, nickname: "group-#{unique_suffix}")

@@ -189,13 +189,11 @@ class Api::V1::MembershipsController < Api::BaseController
 
   # The setting only governs mail sent to owners and managers, so it is only
   # settable on such a row — flipping it on a plain member would silently do
-  # nothing and read back as if it had worked. Otherwise it's the member's own
-  # preference; a group admin may also set it for another admin, which is how
-  # the member roster's toggle works for an owner tidying up notifications.
+  # nothing and read back as if it had worked. And it is that person's own
+  # preference: nobody else, the group's owner included, decides whether
+  # someone is emailed.
   def can_set_admin_notification?(membership)
-    return false unless %w[owner manager].include?(membership.role)
-
-    membership.user_id == current_user.id || GroupPolicy.new(current_user, @group).manage?
+    %w[owner manager].include?(membership.role) && membership.user_id == current_user.id
   end
 
   def group_owner?

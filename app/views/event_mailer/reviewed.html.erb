@@ -1,0 +1,25 @@
+<h1 style="margin: 0 0 12px; font-size: 20px; color: #111827;">
+  <%= @approved ? "Your event was approved" : "Your event was not approved" %>
+</h1>
+<p style="margin: 0 0 16px; color: #4b5563;">
+  <% if @approved %>
+    An admin of <strong><%= @group.display_name %></strong> approved <strong><%= @event.title %></strong>.
+    It is published now and anyone who can see the group's events can find it.
+  <% else %>
+    An admin of <strong><%= @group.display_name %></strong> did not approve <strong><%= @event.title %></strong>,
+    and the event has been cancelled.
+  <% end %>
+</p>
+<% if !@approved && @reason.present? %>
+<p style="margin: 0 0 16px; padding: 12px 14px; background: #f3f4f6; border-radius: 8px; color: #111827;">
+  <span style="color: #6b7280;">Reason:</span> <%= @reason %>
+</p>
+<% end %>
+
+<% if @approved %>
+<%= cta_button "View event", "#{MailerHelper::WEB_URL}/event/detail/#{@event.id}" %>
+<% else %>
+<p style="margin: 0; color: #6b7280; font-size: 13px;">
+  You can create the event again with changes, or contact the group's admins.
+</p>
+<% end %>

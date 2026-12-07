@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_08_100000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_08_110000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -1777,8 +1777,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_100000) do
     t.string "ticket_item_id"
     t.datetime "updated_at", null: false
     t.string "user_id", null: false
-    t.index ["event_id", "created_at", "id"], name: "idx_ticket_waitlist_active_queue", where: "((status)::text = ANY ((ARRAY['waiting'::character varying, 'offered'::character varying])::text[]))"
-    t.index ["event_id", "user_id"], name: "idx_ticket_waitlist_active_user", unique: true, where: "((status)::text = ANY ((ARRAY['waiting'::character varying, 'offered'::character varying])::text[]))"
+    t.index ["event_id", "created_at", "id"], name: "idx_ticket_waitlist_active_queue", where: "((status)::text = ANY (ARRAY[('waiting'::character varying)::text, ('offered'::character varying)::text]))"
+    t.index ["event_id", "user_id"], name: "idx_ticket_waitlist_active_user", unique: true, where: "((status)::text = ANY (ARRAY[('waiting'::character varying)::text, ('offered'::character varying)::text]))"
     t.index ["event_id"], name: "idx_ticket_waitlist_claimed", where: "((status)::text = 'claimed'::text)"
     t.index ["ticket_item_id"], name: "index_ticket_waitlist_entries_on_ticket_item_id"
   end
