@@ -122,18 +122,18 @@ class Api::V1::PhoneAuthTest < ActionDispatch::IntegrationTest
     assert_response :unauthorized
   end
 
-  test "requesting a new code invalidates the previous one" do
+  # A text can arrive late: the earlier code still signs in after a re-request.
+  test "requesting a new code keeps the previous one valid" do
     post "/api/v1/auth/request_phone_code", params: { phone: "13500135000" }
     first = AuthCode.last
 
     travel PHONE_INTERVAL_SKIP do
       post "/api/v1/auth/request_phone_code", params: { phone: "13500135000" }
       assert_response :success
+      assert_not first.reload.used?
+      post "/api/v1/auth/verify_phone_code", params: { phone: "13500135000", code: first.code }
+      assert_response :success
     end
-
-    assert first.reload.used?
-    post "/api/v1/auth/verify_phone_code", params: { phone: "13500135000", code: first.code }
-    assert_response :unauthorized
   end
 
   # The whole point of separate contexts: the digits are the same six, so
@@ -189,16 +189,19 @@ class Api::V1::PhoneAuthTest < ActionDispatch::IntegrationTest
     end
   end
 
-  # Rate limiting counts codes minted, and requesting one marks the previous
-  # used — so a limiter written against AuthCode.active would see a single row
-  # however many texts had gone out.
-  test "invalidated codes still count toward the hourly cap" do
+  # Rate limiting counts codes minted, used or not — a limiter written against
+  # AuthCode.active would stop counting a code as soon as it was redeemed.
+  test "used codes still count toward the hourly cap" do
     phone = "13100131000"
     Api::V1::AuthController::PHONE_CODE_HOURLY_LIMIT.times do |i|
       travel(i * PHONE_INTERVAL_SKIP) { post "/api/v1/auth/request_phone_code", params: { phone: phone } }
     end
+    AuthCode.for_recipient("+8613100131000").update_all(used_at: Time.current)
 
-    assert_equal 1, AuthCode.active.for_recipient("+8613100131000").count
+    travel(Api::V1::AuthController::PHONE_CODE_HOURLY_LIMIT * PHONE_INTERVAL_SKIP) do
+      post "/api/v1/auth/request_phone_code", params: { phone: phone }
+      assert_response :too_many_requests
+    end
     assert_equal Api::V1::AuthController::PHONE_CODE_HOURLY_LIMIT,
       AuthCode.for_recipient("+8613100131000").count
   end

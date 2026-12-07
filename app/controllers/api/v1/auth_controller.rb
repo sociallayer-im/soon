@@ -82,11 +82,13 @@ class Api::V1::AuthController < Api::BaseController
     return render_deactivated if context == LOGIN_CONTEXT && User.exists?(email: email, active: false)
 
     codes = AuthCode.for_recipient(email).for_context(context)
-    if context == LOGIN_CONTEXT && codes.where("created_at > ?", 1.hour.ago).count >= PHONE_CODE_HOURLY_LIMIT
+    if context == BIND_CONTEXT
+      codes.active.update_all(used_at: Time.current)
+    elsif codes.where("created_at > ?", 1.hour.ago).count >= PHONE_CODE_HOURLY_LIMIT
+      # Earlier sign-in codes stay valid until they expire (a mail can arrive
+      # late), so the number of codes in play is capped here instead.
       return render_error("Too many code requests", status: :too_many_requests)
     end
-    # Only the newest code works, as for phone codes.
-    codes.active.update_all(used_at: Time.current)
     code = AuthCode.create!(
       recipient: email, recipient_type: "email", context: context,
       code: generated_code
@@ -129,10 +131,9 @@ class Api::V1::AuthController < Api::BaseController
     context = params[:context] == BIND_PHONE_CONTEXT ? BIND_PHONE_CONTEXT : PHONE_LOGIN_CONTEXT
     return render_deactivated if context == PHONE_LOGIN_CONTEXT && User.exists?(phone: phone, active: false)
 
-    # Only the newest code works: asking again retires every earlier one, for
-    # sign-in as well as binding, so a code that leaked or arrived late cannot
-    # be used once a newer one has been sent.
-    AuthCode.active.for_recipient(phone).for_context(context).update_all(used_at: Time.current)
+    # A bind code is single-flight; earlier sign-in codes stay valid until they
+    # expire, since a text can arrive late (rate_limited? caps how many exist).
+    AuthCode.active.for_recipient(phone).for_context(context).update_all(used_at: Time.current) if context == BIND_PHONE_CONTEXT
     code = AuthCode.create!(
       recipient: phone, recipient_type: "phone", context: context,
       code: generated_code
