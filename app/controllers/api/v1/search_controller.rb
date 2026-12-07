@@ -65,8 +65,10 @@ class Api::V1::SearchController < Api::BaseController
 
   private
 
+  # The mini program still calls this shape and searches single characters
+  # (one Chinese character is a word), so any keyword goes here.
   def legacy(search)
-    unless search.searchable?
+    if search.keyword.empty?
       return render json: { events: [], groups: [], users: [], badge_classes: [] }
     end
 
