@@ -20,7 +20,8 @@ class EmailNotificationsTest < ActionDispatch::IntegrationTest
     end
     mail = ActionMailer::Base.deliveries.last
     assert_equal [user.email], mail.to
-    assert_equal "Your Social Layer sign-in code", mail.subject
+    code = AuthCode.where(recipient: user.email).order(:created_at).last.code
+    assert_equal "#{code} · Your Social Layer sign-in code", mail.subject
   end
 
   test "request_code for an unknown email sends a code too — first login is signup" do
