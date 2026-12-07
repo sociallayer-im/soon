@@ -1,0 +1,9 @@
+<%= @settled ? "Your withdrawal was settled" : "Your withdrawal was rejected" %>
+
+<% if @settled %>The withdrawal from <%= @group.display_name %>'s WeChat Pay balance has been paid to the bank account below.<% else %>The withdrawal from <%= @group.display_name %>'s WeChat Pay balance was not paid. The amount is back in the group's balance and can be requested again.<% end %>
+
+Amount: <%= format("%.2f", @withdrawal.amount / 100.0) %> <%= @withdrawal.currency.upcase %>
+Bank account: <%= @withdrawal.bank_name %> · …<%= @withdrawal.bank_account_number.to_s.last(4) %>
+<% if @withdrawal.note.present? %>Note: <%= @withdrawal.note %>
+<% end %>
+You're receiving this because you requested this withdrawal on <%= MailerHelper::BRAND_NAME %>.

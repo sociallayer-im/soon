@@ -12,11 +12,12 @@ ARG TARGETARCH
 WORKDIR /rails
 
 # Keep apt downloads outside image layers, including when package lists change.
+# tzdata-legacy keeps old IANA names such as Hongkong resolvable for venue bookings.
 RUN rm -f /etc/apt/apt.conf.d/docker-clean
 RUN --mount=type=cache,id=surf-apt-cache-${RUBY_VERSION}-${TARGETARCH},target=/var/cache/apt,sharing=locked \
     --mount=type=cache,id=surf-apt-lists-${RUBY_VERSION}-${TARGETARCH},target=/var/lib/apt/lists,sharing=locked \
     apt-get update -qq && \
-    apt-get install --no-install-recommends -y curl libjemalloc2 libvips postgresql-client && \
+    apt-get install --no-install-recommends -y curl libjemalloc2 libvips postgresql-client tzdata-legacy && \
     ln -s /usr/lib/$(uname -m)-linux-gnu/libjemalloc.so.2 /usr/local/lib/libjemalloc.so
 
 ENV RAILS_ENV=production \

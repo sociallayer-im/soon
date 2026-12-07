@@ -26,6 +26,8 @@ class Api::V1::TicketsStripeFlowTest < ActionDispatch::IntegrationTest
 
   test "checkout_session mints a session, stores provider_ref, extends the reservation" do
     item = create_order(reserved_until: 5.minutes.from_now)
+    item.update!(credential_version: SecureRandom.uuid)
+    actual_version = @setting.reload.credential_version
     session = OpenStruct.new(id: "cs_new", url: "https://checkout.stripe.com/c/cs_new",
       status: "open", expires_at: 35.minutes.from_now.to_i)
 
@@ -37,6 +39,10 @@ class Api::V1::TicketsStripeFlowTest < ActionDispatch::IntegrationTest
     assert_equal "https://checkout.stripe.com/c/cs_new", json_response["checkout_url"]
     assert_equal "cs_new", item.reload.provider_ref
     assert item.reserved_until > 30.minutes.from_now, "reservation must outlive the session"
+    assert_equal actual_version, item.credential_version
+    entry = EventActivity.find_by!(order_id: item.id, action: "checkout_session_created")
+    assert_equal actual_version, entry.after_values.fetch("credential_version")
+    assert_equal @buyer.id, entry.actor_id
   end
 
   test "checkout_session returns the SAME open session on a second click" do
@@ -81,7 +87,7 @@ class Api::V1::TicketsStripeFlowTest < ActionDispatch::IntegrationTest
     item = create_order(status: "succeeded", txhash: "pi_1")
 
     captured = nil
-    fake = ->(setting, payment_intent:, amount:, idempotency_key:) {
+    fake = ->(setting, payment_intent:, amount:, idempotency_key:, metadata:) {
       captured = { setting: setting, intent: payment_intent, amount: amount, key: idempotency_key }
       OpenStruct.new(id: "re_1")
     }
@@ -101,7 +107,7 @@ class Api::V1::TicketsStripeFlowTest < ActionDispatch::IntegrationTest
     assert_equal "succeeded", item.reload.status
   end
 
-  test "a co-host can refund; a group manager (non-co-host) cannot; group owner can for group tickets" do
+  test "co-hosts and group managers can refund event tickets; group owners can refund group tickets" do
     item = create_order(status: "succeeded", txhash: "pi_2")
     cohost = create_user
     EventRole.create!(event: @event, item_type: "User", item_id: cohost.id, role: "co_host", display_name: cohost.name)
@@ -110,9 +116,10 @@ class Api::V1::TicketsStripeFlowTest < ActionDispatch::IntegrationTest
 
     StripeGateway.stub :create_refund, OpenStruct.new(id: "re_x") do
       post "/api/v1/tickets/#{item.id}/refund", headers: auth_headers(manager)
-      assert_response :forbidden
+      assert_response :success
 
-      post "/api/v1/tickets/#{item.id}/refund", headers: auth_headers(cohost)
+      cohost_item = create_order(status: "succeeded", txhash: "pi_cohost")
+      post "/api/v1/tickets/#{cohost_item.id}/refund", headers: auth_headers(cohost)
       assert_response :success
     end
 
@@ -173,7 +180,7 @@ class Api::V1::TicketsStripeFlowTest < ActionDispatch::IntegrationTest
 
   test "a stripe error marks the refund failed instead of leaving a stuck pending row" do
     item = create_order(status: "succeeded", txhash: "pi_7")
-    boom = ->(*) { raise Stripe::APIError.new("kaput") }
+    boom = ->(*) { raise Stripe::InvalidRequestError.new("kaput", "amount") }
     StripeGateway.stub :create_refund, boom do
       post "/api/v1/tickets/#{item.id}/refund", headers: auth_headers(@owner)
     end

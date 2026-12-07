@@ -45,6 +45,28 @@ class WechatPayWebhookJobTest < ActiveSupport::TestCase
     assert_equal "4200001", item.txhash
     assert_nil record.error
     assert_not_nil record.processed_at
+    assert_equal item.id, record.matched_order_id
+    history = EventActivity.where(event_id: @event.id, order_id: item.id)
+    assert_equal 1, history.where(action: "payment_confirmed").count
+    callback = history.find_by!(action: "callback_processed")
+    assert_equal "succeeded", callback.after_values.fetch("outcome")
+    assert_nil callback.actor_id
+  end
+
+  test "a WeChat payment arriving after private track closure stays refundable" do
+    @event.update!(track: create_track(group: @group, is_private: true))
+    item = create_order(private_track_payment_blocked_at: Time.current, inventory_reserved: true)
+    item.cancel(provider_closed: true)
+    quantity = @ticket.reload.quantity
+
+    record = deliver("TRANSACTION.SUCCESS", transaction(item))
+
+    assert_equal "succeeded", item.reload.status
+    assert_equal "4200001", item.txhash
+    assert_nil item.participant_id
+    assert_equal quantity, @ticket.reload.quantity
+    assert item.ticketing_activities.exists?(action: "payment_received_without_private_track_access")
+    assert_nil record.error
   end
 
   # A notification can arrive for a state that is not SUCCESS; the event type
@@ -155,5 +177,19 @@ class WechatPayWebhookJobTest < ActiveSupport::TestCase
 
     assert_match "no wechat order", record.error
     assert_not_nil record.processed_at
+  end
+
+  test "a callback fills in the transaction id on an order that was settled without one" do
+    item = create_order(status: "succeeded", paid_at: Time.current)
+    assert_nil item.txhash
+
+    record = deliver("TRANSACTION.SUCCESS", transaction(item, transaction_id: "4200009"))
+    assert_equal "4200009", item.reload.txhash
+    assert_nil record.error
+
+    # It never replaces one that is already there — that is the duplicate-payment case.
+    record = deliver("TRANSACTION.SUCCESS", transaction(item, transaction_id: "4200010"))
+    assert_equal "4200009", item.reload.txhash
+    assert_match "duplicate payment", record.error
   end
 end

@@ -167,9 +167,15 @@ module FactoryHelpers
 
   def create_payment_method(item:, **attrs)
     attrs = { item: item, chain: "stripe", kind: "fiat", price: 1000 }.merge(attrs)
+    rails = Array(attrs[:chains]) + [ attrs[:chain] ]
+    # A crypto method needs a wallet and a token payable on its chains.
+    if (rails & PaymentMethod::FIAT_CHAINS).empty?
+      attrs[:receiver_address] ||= "0x#{'ab' * 20}"
+      attrs[:token_name] ||= "USDC" unless attrs[:token_address]
+    end
     # A card method is invalid without a collecting key, so supply the event
     # owner's (creating one on demand) unless the caller pinned it.
-    if Array(attrs[:chains]).push(attrs[:chain]).include?("stripe") && !attrs.key?(:stripe_setting_id)
+    if rails.include?("stripe") && !attrs.key?(:stripe_setting_id)
       attrs[:stripe_setting_id] = default_stripe_setting_for(item).id
     end
     PaymentMethod.create!(attrs)

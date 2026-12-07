@@ -35,15 +35,7 @@ class Poll < ApplicationRecord
   validate  :number_range
   validate  :eligibility_refs_exist
 
-  scope :alive, -> { not_flagged }
   scope :pending_close, -> { where(closed_at: nil).where("close_at <= ?", Time.current) }
-
-  def self.visible_to(user, manager: false)
-    return all if manager
-    return not_flagged if user.nil?
-
-    not_flagged.or(where(user_id: user.id))
-  end
 
   def single?   = poll_type == "single"
   def multiple? = poll_type == "multiple"

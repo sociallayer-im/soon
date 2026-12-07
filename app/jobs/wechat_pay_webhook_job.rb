@@ -2,17 +2,11 @@
 # StripeWebhookJob: idempotent, order-tolerant, and every state change goes
 # through TicketItem's transition table, so a late or duplicated notification
 # no-ops or is recorded as an error rather than moving an order backwards.
-class WechatPayWebhookJob < ApplicationJob
+class WechatPayWebhookJob < WebhookEventJob
   queue_as :wechat_pay
 
   def perform(event_id)
-    record = WechatPayEvent.find(event_id)
-    return if record.processed_at # replayed job after a partial failure
-
-    handle(record)
-    record.update!(processed_at: Time.current)
-  rescue TicketItem::InvalidTransition => e
-    record.update!(processed_at: Time.current, error: e.message)
+    process_event(WechatPayEvent.find(event_id))
   end
 
   private
@@ -38,7 +32,15 @@ class WechatPayWebhookJob < ApplicationJob
     item = find_item(record, resource["out_trade_no"])
     return unless item
 
-    unless item.status == "pending"
+    unless item.accepts_payment_confirmation?
+      # Settled without WeChat's transaction id (verify_payment used to drop
+      # it): this signed callback is that same payment, so record the id now —
+      # a refund cannot be addressed without it.
+      if resource["transaction_id"].present? && item.txhash.blank? &&
+         %w[succeeded partially_refunded].include?(item.status) && amounts_match?(resource, item)
+        item.update_columns(txhash: resource["transaction_id"], updated_at: Time.current)
+        return
+      end
       # Already settled. Only worth flagging when a DIFFERENT transaction paid
       # it — that is money taken twice for one seat.
       if resource["transaction_id"].present? && item.txhash.present? && resource["transaction_id"] != item.txhash
@@ -79,6 +81,11 @@ class WechatPayWebhookJob < ApplicationJob
         requested_by_user_id: console_refunder_id(item)
       )
     end
+    if refund.self_service? && (resource["refund_status"] != "SUCCESS" ||
+        resource.dig("amount", "refund").to_i != refund.amount)
+      return record.update!(error: "refund status or amount mismatch for refund #{refund.id}")
+    end
+
     refund.update!(provider_ref: resource["refund_id"]) if resource["refund_id"].present?
     return if refund.status == "succeeded"
 
@@ -93,9 +100,16 @@ class WechatPayWebhookJob < ApplicationJob
     refund = item&.refunds&.find_by(id: resource["out_refund_no"])
     return unless refund && refund.status == "pending"
 
-    refund.update!(status: "failed", error: "WeChat reported #{record.event_type} (#{resource['refund_status']})")
-    item.record_activity!("refund_failed", source: "webhook",
-      reason: "WeChat reported #{record.event_type}", refund_id: refund.id, event_id: record.id)
+    item.with_lock do
+      next unless refund.reload.status == "pending"
+      # An abnormal transfer can still be resolved by the merchant. Keep its
+      # balance reserved until WeChat sends a definitive outcome.
+      next if refund.self_service? && record.event_type == "REFUND.ABNORMAL"
+
+      refund.update!(status: "failed", error: "WeChat reported #{record.event_type} (#{resource['refund_status']})")
+      item.record_activity!("refund_failed", source: "webhook",
+        reason: "WeChat reported #{record.event_type}", refund_id: refund.id, event_id: record.id)
+    end
   end
 
   # out_trade_no is our own order id — unlike Stripe's metadata it was never
@@ -114,7 +128,7 @@ class WechatPayWebhookJob < ApplicationJob
       record.update!(error: "merchant mismatch: callback for #{record.wechat_pay_setting_id} referenced order #{item.id} (#{item.wechat_pay_setting_id})")
       return nil
     end
-    item
+    @matched_order = item
   end
 
   def amounts_match?(resource, item)

@@ -39,6 +39,43 @@ class StripeWebhookJobTest < ActiveSupport::TestCase
     assert_nil ev.error
   end
 
+  test "audit write failure leaves the channel event replayable and redelivery is observable" do
+    item = create_order(provider_ref: "cs_audit")
+    ev = record_event("checkout.session.completed", { "id" => "cs_audit", "payment_status" => "paid",
+      "amount_total" => 1000, "currency" => "usd", "payment_intent" => "pi_audit" })
+    Ticketing::Activity.stub :create!, ->(*) { raise ActiveRecord::StatementInvalid, "audit unavailable" } do
+      assert_raises(ActiveRecord::StatementInvalid) { StripeWebhookJob.perform_now(ev.id) }
+    end
+    assert_nil ev.reload.processed_at
+    assert_equal "pending", item.reload.status
+    2.times { StripeWebhookJob.perform_now(ev.id) }
+    assert_equal item.id, ev.reload.matched_order_id
+    ev.increment!(:delivery_count)
+    rows = EventActivity.where(event_id: @event.id, order_id: item.id)
+    assert_equal 1, rows.where(action: "payment_confirmed").count
+    assert_equal "succeeded", rows.find_by!(action: "callback_processed").after_values.fetch("outcome")
+    assert_equal 2, rows.find_by!(action: "callback_redelivered").after_values.fetch("delivery_count")
+  end
+
+  test "private track denial keeps captured funds refundable without confirming a seat" do
+    @event.update!(track: create_track(group: @group, is_private: true), participant_count: 1)
+    participant = create_participant(event: @event, user: @buyer, payment_status: "pending")
+    item = create_order(provider_ref: "cs_private", participant: participant, inventory_reserved: true)
+    event = record_event("checkout.session.completed",
+      {"id" => "cs_private", "payment_status" => "paid", "amount_total" => 1000, "currency" => "usd",
+        "payment_intent" => "pi_private", "metadata" => {"ticket_item_id" => item.id}})
+
+    StripeWebhookJob.perform_now(event.id)
+
+    assert_equal "succeeded", item.reload.status
+    assert_equal "pi_private", item.txhash
+    assert_nil item.participant_id
+    assert_equal "cancelled", participant.reload.status
+    assert_equal 0, @event.reload.participant_count
+    assert item.ticketing_activities.exists?(action: "payment_received_without_private_track_access")
+    assert_nil event.reload.error
+  end
+
   test "completed session resolves by metadata even when the provider_ref write was lost" do
     item = create_order(provider_ref: nil)
     ev = record_event("checkout.session.completed",
@@ -62,9 +99,7 @@ class StripeWebhookJobTest < ActiveSupport::TestCase
 
   test "a late success after cancellation is recorded as an error, never resurrects the order" do
     item = create_order(provider_ref: "cs_late")
-    StripeGateway.stub :retrieve_checkout_session, OpenStruct.new(status: "expired", payment_status: "unpaid") do
-      item.cancel
-    end
+    item.cancel(provider_closed: true)
     quantity_after_release = @ticket.reload.quantity
 
     ev = record_event("checkout.session.completed",
@@ -230,5 +265,15 @@ class StripeWebhookJobTest < ActiveSupport::TestCase
     record_and_run.call("charge.dispute.closed", { "payment_intent" => "pi_lost", "status" => "lost" })
     assert_equal "refunded", lost.reload.status
     assert lost.released_at.present?, "a lost dispute releases the seat like a full refund"
+  end
+
+  test "an expiry for a superseded session leaves the order and its newer session alone" do
+    item = create_order(provider_ref: "cs_second")
+    ev = record_event("checkout.session.expired",
+      { "id" => "cs_first", "metadata" => { "ticket_item_id" => item.id } })
+
+    StripeWebhookJob.perform_now(ev.id)
+    assert_equal "pending", item.reload.status, "the buyer is still paying on cs_second"
+    assert_equal 5, @ticket.reload.quantity
   end
 end

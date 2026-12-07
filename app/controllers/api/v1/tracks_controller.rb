@@ -1,15 +1,18 @@
 class Api::V1::TracksController < Api::BaseController
   # Track listings appear on public group pages.
   skip_before_action :authenticate!, only: %i[index show]
+  before_action :authenticate_optional!, only: %i[index show]
   before_action :set_track, only: %i[show update destroy]
 
   def index
-    scope = Track.all
+    scope = Track.visible_to(current_user)
     scope = scope.where(group_id: Group.resolve!(params[:group_id]).id) if params[:group_id].present?
     render_collection scope, blueprint: TrackBlueprint
   end
 
   def show
+    return render_not_found unless Track.visible_to(current_user).exists?(id: @track.id)
+
     render json: TrackBlueprint.render(@track, view: :with_roles)
   end
 
@@ -49,7 +52,13 @@ class Api::V1::TracksController < Api::BaseController
   # DELETE /api/v1/tracks/:id — events keep existing (track_id nullified).
   def destroy
     authorize @track.group, :manage?, policy_class: GroupPolicy
-    @track.destroy
+    @track.with_lock do
+      if @track.is_private? && @track.events.exists?
+        return render_error("move the events before deleting a private track")
+      end
+
+      @track.destroy
+    end
     head :no_content
   end
 
@@ -57,8 +66,6 @@ class Api::V1::TracksController < Api::BaseController
 
   def set_track
     @track = Track.find(params[:id])
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
   # Replaces the track's admin roles with manager_ids (only when the param is

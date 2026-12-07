@@ -1,0 +1,7 @@
+<%= @participant.user.name %> cancelled their registration for <%= @event.title %>.
+Cancelled on <%= @cancelled_at.strftime("%Y-%m-%d %H:%M %Z") %>.
+<% if @refund -%>
+Refunded <%= number_with_precision(@refund.amount / 100.0, precision: 2) %> <%= @refund.currency.upcase %> via <%= @payment_provider %>.
+<% end -%>
+
+View event: <%= MailerHelper::WEB_URL %>/event/detail/<%= @event.id %>

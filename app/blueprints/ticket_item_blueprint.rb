@@ -4,7 +4,7 @@ class TicketItemBlueprint < Blueprinter::Base
   fields :status, :ticket_id, :user_id, :event_id, :chain, :txhash, :amount, :discount_value,
          :discount_data, :participant_id, :ticket_type, :group_id, :auth_type, :tracks_allowed,
          :payment_method_id, :coupon_id, :sender_address, :selector_type, :selector_address,
-         :original_price, :protocol, :created_at,
+         :original_price, :protocol, :created_at, :group_pass_revoked_at,
          # As charged, not as currently configured — an order keeps the
          # currency it was taken in. nil on crypto orders.
          :currency, :reserved_until
@@ -51,6 +51,17 @@ class TicketItemBlueprint < Blueprinter::Base
     fields :payment_provider, :provider_ref, :paid_at, :released_at, :reserved_until, :updated_at
 
     association :ticket, blueprint: TicketRefBlueprint
+
+    # The terms a refund of THIS order would be made on right now: the group's
+    # rule, already adjusted for the cases that override it (not a WeChat
+    # order; the organizer cancelled the event). The refund dialog shows the
+    # organizer what the buyer will receive before they confirm.
+    field :refund_fee_mode do |item, _options|
+      Ticketing::RefundTerms.mode_for(item)
+    end
+    field :refund_fee_percent do |_item, _options|
+      Ticketing::RefundTerms.fee_percent
+    end
 
     # Ordered oldest-first so the client can render them as a timeline without
     # having to know to sort.

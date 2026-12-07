@@ -13,12 +13,12 @@ class OauthCascadeTest < ActiveSupport::TestCase
     access = OauthAccessToken.issue(user: from, application: client, scopes: %w[openid])
     OauthRefreshToken.issue(user: from, application: client, access_token: access)
 
-    assert_nothing_raised { UserMerger.call(from: from, into: into) }
-    assert_nil User.find_by(id: from.id)
-    # The consent dies with the account — a merge must not hand a third party
-    # access to the surviving one.
+    assert_nothing_raised { into.merge_account(from, name: :self, email: :self) }
+    assert from.reload.deprecated?
+    # The consent stays behind on the deactivated account — a merge must not
+    # hand a third party access to the surviving one.
     assert_equal 0, OauthGrant.where(user_id: into.id, application_id: client.id).count
-    assert_nil OauthAccessToken.find_by(id: access.id)
+    assert_equal from.id, OauthAccessToken.find(access.id).user_id
   end
 
   test "a merged developer keeps the applications they own" do
@@ -26,7 +26,7 @@ class OauthCascadeTest < ActiveSupport::TestCase
     into = create_user
     client, = create_oauth_application(owner: from)
 
-    UserMerger.call(from: from, into: into)
+    into.merge_account(from, name: :self, email: :self)
     assert_equal into.id, client.reload.owner_id
   end
 

@@ -1,5 +1,5 @@
-# Public discovery surfaces: the homepage payload and global search. Both are
-# anonymous — they only ever expose public, published content.
+# The homepage payload: public, published content only. Global search lives
+# in SearchController.
 class Api::V1::DiscoverController < Api::BaseController
   skip_before_action :authenticate!
 
@@ -20,9 +20,10 @@ class Api::V1::DiscoverController < Api::BaseController
     popups = Group.where(active: true).where("group_tags && ARRAY['top']::varchar[]")
                   .where.not("group_tags && ARRAY['hidden']::varchar[]")
                   .order(start_date: :desc).limit(50)
-    events = Event.publicly_discoverable.includes(:group, :place, :venue, :owner, :track, :event_roles)
-                  .where(visibility: %w[normal open_registration], status: "published")
-                  .where("end_time >= ?", Time.current).order(:start_time).limit(20)
+    events = Event.publicly_discoverable.list_columns
+                  .includes(:group, :place, :venue, :owner, :track, :event_roles, tickets: :payment_methods)
+                  .with_track_access(nil).where(visibility: %w[normal open_registration], status: "published")
+                  .where("events.end_time >= ?", Time.current).order(:start_time).limit(20)
 
     # The homepage's "社区" list: curated by the `pin` tag, capped at 40.
     #
@@ -42,35 +43,12 @@ class Api::V1::DiscoverController < Api::BaseController
                        .order(:created_at).limit(40)
 
     render json: {
-      groups: JSON.parse(GroupBlueprint.render(featured)),
+      groups: GroupBlueprint.render_as_hash(featured),
       # :card, not the default view — the community card shows member and event
       # counts, and those two fields only exist there.
-      communities: JSON.parse(GroupBlueprint.render(communities, view: :card)),
-      popup_cities: JSON.parse(GroupBlueprint.render(popups, view: :card)),
-      events: JSON.parse(EventBlueprint.render(events))
-    }
-  end
-
-  # GET /api/v1/search?keyword=
-  def search
-    q = params[:keyword].to_s.strip
-    return render json: { events: [], groups: [], users: [], badge_classes: [] } if q.empty?
-
-    like = "%#{Event.sanitize_sql_like(q)}%"
-    events = Event.publicly_discoverable.includes(:group, :place, :venue, :owner, :track, :event_roles)
-                  .where(visibility: %w[normal open_registration], status: "published")
-                  .where("events.title ILIKE ?", like).order(start_time: :desc).limit(10)
-    groups = Group.where(active: true)
-                  .where("name ILIKE :q OR nickname ILIKE :q", q: like).limit(10)
-    users = User.publicly_discoverable
-                .where("name ILIKE :q OR nickname ILIKE :q", q: like).limit(10)
-    badge_classes = BadgeClass.where("name ILIKE :q OR title ILIKE :q", q: like).limit(10)
-
-    render json: {
-      events: JSON.parse(EventBlueprint.render(events)),
-      groups: JSON.parse(GroupBlueprint.render(groups)),
-      users: JSON.parse(UserBlueprint.render(users)),
-      badge_classes: JSON.parse(BadgeClassBlueprint.render(badge_classes))
+      communities: GroupBlueprint.render_as_hash(communities, view: :card),
+      popup_cities: GroupBlueprint.render_as_hash(popups, view: :card),
+      events: EventBlueprint.render_as_hash(events)
     }
   end
 end

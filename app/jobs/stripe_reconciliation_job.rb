@@ -50,6 +50,10 @@ class StripeReconciliationJob < ApplicationJob
       return true
     end
 
+    # Dispatch recovery matches the exact provider refund. The legacy
+    # aggregate reconciliation must never guess a match for these requests.
+    return false if item.refunds.exists?(status: "pending", dispatch_recoverable: true)
+
     refunded = charge.amount_refunded.to_i
     return false unless refunded.positive?
 

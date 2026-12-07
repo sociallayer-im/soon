@@ -11,8 +11,6 @@ class Api::V1::CalendarsController < Api::BaseController
     return render_not_found unless calendar_visible?(event)
 
     send_calendar(EventCalendar.for_event(event, method: "PUBLISH"), filename: "event-#{event.id}.ics")
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
   # GET /api/v1/groups/:id/calendar(.ics)
@@ -21,8 +19,6 @@ class Api::V1::CalendarsController < Api::BaseController
   # Apple Calendar via webcal://<host>/api/v1/groups/:id/calendar.ics
   def group
     render_group_feed(Group.resolve!(params[:id])) # TSID or slug — subscription URLs use the slug
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
   # GET /group/icalendar?group_name=<slug>   (or ?group_id=<legacy integer>)
@@ -43,14 +39,12 @@ class Api::V1::CalendarsController < Api::BaseController
     return render_not_found if identifier.blank?
 
     render_group_feed(Group.resolve!(identifier))
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
   private
 
   def render_group_feed(group)
-    events = group.events
+    events = group.events.with_track_access(nil)
       .includes(:place)
       .where(visibility: %w[normal open_registration], status: "published")
       .where("end_time IS NULL OR end_time > ?", 90.days.ago)
@@ -67,7 +61,7 @@ class Api::V1::CalendarsController < Api::BaseController
   # approval) and `cancelled`, so a cancelled event still exported a normal ICS
   # entry that a subscriber's calendar happily kept showing.
   def calendar_visible?(event)
-    Event.visible_to(nil).exists?(id: event.id)
+    Event.visible_to(nil).with_track_access(nil).exists?(id: event.id)
   end
 
   def send_calendar(ics, filename:)

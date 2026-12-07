@@ -22,7 +22,7 @@ class Api::V1::CommunityProjectsController < Api::BaseController
       members: @project.members.includes(:user).order(:created_at).filter_map do |member|
         next if !member.accepted_at && !author? && member.user_id != current_user&.id
 
-        { id: member.id, user: profile(member.user), role: member.role, accepted: member.accepted_at.present? }
+        member_json(member)
       end
     )
   end
@@ -56,7 +56,7 @@ class Api::V1::CommunityProjectsController < Api::BaseController
     return render_error("The submitter is already part of the project") if member_user == current_user
 
     member = @project.members.create_or_find_by!(user: member_user) { |record| record.role = params[:role] }
-    render json: { id: member.id, user: profile(member_user), role: member.role, accepted: member.accepted_at.present? }, status: :created
+    render json: member_json(member), status: :created
   end
 
   def accept
@@ -146,6 +146,10 @@ class Api::V1::CommunityProjectsController < Api::BaseController
   def project_json(project)
     project.as_json(only: %i[id title tagline content icon_url cover_url website_url gallery status published_at])
       .merge(user: profile(project.user), can_edit: current_user&.id == project.user_id && project.status != "hidden", can_hide: manager?)
+  end
+
+  def member_json(member)
+    { id: member.id, user: profile(member.user), role: member.role, accepted: member.accepted_at.present? }
   end
 
   def comment_json(comment)

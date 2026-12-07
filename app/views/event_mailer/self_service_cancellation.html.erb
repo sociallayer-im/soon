@@ -1,0 +1,7 @@
+<h1>Registration cancelled</h1>
+<p><strong><%= @participant.user.name %></strong> cancelled their registration for <strong><%= @event.title %></strong>.</p>
+<p>Cancelled on <%= @cancelled_at.strftime("%Y-%m-%d %H:%M %Z") %>.</p>
+<% if @refund %>
+  <p>Refunded <%= number_with_precision(@refund.amount / 100.0, precision: 2) %> <%= @refund.currency.upcase %> via <%= @payment_provider %>.</p>
+<% end %>
+<%= cta_button "View event", "#{MailerHelper::WEB_URL}/event/detail/#{@event.id}" %>

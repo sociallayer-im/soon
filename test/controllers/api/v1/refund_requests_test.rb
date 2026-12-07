@@ -72,7 +72,9 @@ class Api::V1::RefundRequestsTest < ActionDispatch::IntegrationTest
   test "rejection requires organizer permission and explanation and preserves admission" do
     submit
     request = RefundRequest.last
-    post "/api/v1/refund_requests/#{request.id}/reject", params: {reason: "拒绝"}, headers: auth_headers(@manager), as: :json
+    # Main's TicketItemPolicy#refund?: the owner, co-hosts and group managers
+    # decide refunds; anyone else may not.
+    post "/api/v1/refund_requests/#{request.id}/reject", params: {reason: "拒绝"}, headers: auth_headers(@stranger), as: :json
     assert_response :forbidden
     post "/api/v1/refund_requests/#{request.id}/reject", headers: auth_headers(@owner), as: :json
     assert_response :unprocessable_entity
@@ -87,7 +89,7 @@ class Api::V1::RefundRequestsTest < ActionDispatch::IntegrationTest
   test "approval refunds full balance, stays seated until callback, and cannot dispatch twice" do
     submit
     request = RefundRequest.last
-    approve(request, @manager)
+    approve(request, @stranger)
     assert_response :forbidden
     calls = 0
     WechatPayGateway.stub(:create_refund, ->(_setting, _item, refund) {calls += 1; assert_equal 100, refund.amount; {"refund_id"=>"wx_refund"}}) do
@@ -99,7 +101,7 @@ class Api::V1::RefundRequestsTest < ActionDispatch::IntegrationTest
     assert_equal 1, calls
     assert_equal "processing", request.reload.status
     assert_equal "attending", @participant.reload.status
-    @item.apply_refund_success!(request.refund, source: "test")
+    @item.apply_refund_success!(request.refund, source: "webhook")
     assert_equal "succeeded", request.reload.status
     assert_equal "cancelled", @participant.reload.status
     [@owner, @manager, @buyer].each { |u| assert Activity.for_receiver(u).exists?(action: "surf/refund_result") }

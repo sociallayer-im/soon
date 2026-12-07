@@ -78,8 +78,8 @@ class Api::V1::GlobalReviewRegressionsTest < ActionDispatch::IntegrationTest
     request = RefundRequest.create!(ticket_item: item, user: from, reviewed_by: from, status: "rejected")
     campaign = Campaign.create!(group: group, owner: owner, title: "专题", introduction: "说明", status: "published", review_status: "approved", reviewed_by_id: from.id)
     log = campaign.campaign_review_logs.create!(reviewer: from, decision: "approved")
-    UserMerger.call(from: from, into: into)
-    assert_not User.exists?(from.id)
+    into.merge_account(from, name: :self, email: :self)
+    assert from.reload.deprecated?
     assert_equal into.id, request.reload.user_id
     assert_equal into.id, request.reviewed_by_id
     assert_equal into.id, campaign.reload.reviewed_by_id

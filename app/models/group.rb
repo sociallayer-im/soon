@@ -33,11 +33,28 @@ class Group < ApplicationRecord
   after_create :ensure_default_discussion_category!, if: :discussion_enabled?
   has_many :categories, dependent: :restrict_with_error
   has_many :topics, dependent: :restrict_with_error
+  has_many :social_profiles, dependent: :delete_all
+
+  validates :can_view_social_profile, inclusion: { in: %w[manager member everyone] }, allow_nil: true
   has_many :polls, dependent: :restrict_with_error
   has_many :hackathons, dependent: :restrict_with_error
   has_many :community_projects, dependent: :restrict_with_error
 
   validates :community_projects_intro, length: { maximum: 3000 }
+  normalizes :home_banner_link, with: ->(value) { value.strip.presence }
+  validate :home_banner_link_is_web_url
+
+  def home_banner_link_is_web_url
+    return if home_banner_link.blank?
+
+    url = URI.parse(home_banner_link)
+    return if url.is_a?(URI::HTTP) && url.host.present? && url.userinfo.nil?
+
+    errors.add(:home_banner_link, "must be an HTTP or HTTPS URL")
+  rescue URI::InvalidURIError
+    errors.add(:home_banner_link, "must be an HTTP or HTTPS URL")
+  end
+  private :home_banner_link_is_web_url
   has_many :venues, dependent: :destroy
   # Removing a venue is a soft delete (VenuesController#destroy sets archived),
   # so `venues` still contains removed rows — it exists for dependent: :destroy
@@ -67,20 +84,19 @@ class Group < ApplicationRecord
   # (/group/<name>) so it must be well-formed and unique. Same shape as a user
   # name; see HandleName, which is also where the guard that keeps the six
   # existing out-of-range group handles saveable lives.
+  # Who bears the service fee when a WeChat Pay order is refunded — see
+  # Ticketing::RefundTerms. Set by a platform admin only: it decides what the
+  # platform is paid, so it is not the group's own to change.
+  validates :wechat_refund_fee_mode, inclusion: { in: %w[none organizer buyer] }
   validates :name, presence: true, uniqueness: true
   include HandleName
 
-  # Eager-loads every association GroupBlueprint's :detail view walks. Render
-  # that view without this and each group costs five extra queries, plus one
-  # per membership for its user — against a networked database that is round
-  # trips, not milliseconds. On the homepage (21 popup cities, 2407 memberships
-  # between them, one group alone with 712) it turned a ~70ms page into a
-  # 9-second one. Keep in step with GroupBlueprint's :detail view.
-  scope :with_detail_associations, -> {
-    # memberships: { user: :teams } — the roster renders each member's team
-    # badges, and without preloading the teams that is one query per member.
-    includes(:parent, :children, { tracks: :group }, { active_venues: :place },
-             :teams, { memberships: { user: :teams } })
+  # Eager-loads the associations GroupBlueprint's :detail view walks; keep the
+  # two in step. The owner, the viewer's own membership and the manager count
+  # are three small queries; the roster is its own endpoint
+  # (GET /groups/:id/memberships).
+  scope :with_detail_summary, -> {
+    includes(:parent, :children, { tracks: :group }, { active_venues: :place }, :teams)
   }
 
   def remove_empty_discussion_categories
@@ -133,11 +149,13 @@ class Group < ApplicationRecord
   end
 
   # Distinct, deliverable addresses of the group's active members — the audience
-  # for a manager broadcast. Lives here so the controller (which reports how
+  # for a manager broadcast. A deactivated account (User#deprecated?) keeps its
+  # membership row but is not written to. Lives here so the controller (which reports how
   # many people the broadcast will reach) and GroupBroadcastMailJob (which
   # actually sends it) can never disagree about who that is.
   def member_emails
     memberships.active.joins(:user)
+               .where(users: { active: true })
                .where.not(users: { email: [ nil, "" ] })
                .distinct.pluck(Arel.sql("users.email"))
   end
@@ -149,6 +167,7 @@ class Group < ApplicationRecord
   def admin_notification_emails
     memberships.active.where(role: %w[owner manager], admin_notification: true)
                .joins(:user)
+               .where(users: { active: true })
                .where.not(users: { email: [ nil, "" ] })
                .distinct.pluck(Arel.sql("users.email"))
   end

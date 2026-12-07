@@ -6,9 +6,27 @@
 class TicketingSweeperJob < ApplicationJob
   queue_as :stripe
 
-  def perform
-    TicketItem.where(status: "pending").where("reserved_until < ?", Time.current).find_each do |item|
-      sweep(item)
+  def perform(event_id: nil)
+    if event_id
+      event = Event.find_by(id: event_id, status: "cancelling")
+      reconcile_cancellation(event) if event
+      return
+    end
+
+    Event.where(status: "cancelling").find_each do |event|
+      reconcile_cancellation(event)
+    rescue => e
+      Rails.error.report(e, handled: true, context: { event_id: event.id })
+    end
+
+    TicketItem.where(status: "pending").where("reserved_until < ?", Time.current)
+              .where.not(event_id: Event.where(status: "cancelling").select(:id)).find_each do |item|
+      item.with_lock do
+        next unless item.status == "pending" && item.reserved_until && item.reserved_until < Time.current
+        next if item.event&.cancellation_started?
+
+        sweep(item)
+      end
     rescue => e
       Rails.error.report(e, handled: true, context: { ticket_item_id: item.id })
     end
@@ -16,7 +34,24 @@ class TicketingSweeperJob < ApplicationJob
 
   private
 
+  def reconcile_cancellation(event)
+    event.ticket_items.where(status: "pending").find_each do |item|
+      item.with_lock do
+        next unless item.status == "pending" && item.event.cancellation_started?
+
+        result = Ticketing::PaymentClosure.check(item)
+        item.record_activity!("event_cancellation_payment_check", source: "sweeper", outcome: result.to_s)
+        item.cancel(source: "sweeper", provider_closed: true) if result == :closed
+      end
+    end
+    event.finish_cancellation!
+  end
+
   def sweep(item)
+    if %w[stripe wechat].include?(item.payment_provider) && PrivateTrackPaymentClosureJob.close_if_ineligible(item)
+      return
+    end
+
     return sweep_wechat(item) if item.payment_provider == "wechat"
 
     if item.payment_provider == "stripe" && item.provider_ref.present?
@@ -36,17 +71,29 @@ class TicketingSweeperJob < ApplicationJob
       end
       # Still-open session (clock skew, extended session): give it one more
       # sweep interval rather than expiring a page someone may be paying on.
-      if session.status == "open"
+      if session.status != "expired"
         item.update!(reserved_until: 10.minutes.from_now)
         return
       end
     end
 
-    # Free-with-reservation edge cases and crypto orders share the same
-    # expiry; a crypto payment that lands later still verifies through
-    # verify_payment, which requires status pending — the buyer simply
-    # re-registers. Legacy pending rows with no reserved_until are skipped
-    # by the query and left alone.
+    # A crypto order whose transaction the buyer's browser reported is checked
+    # on chain first, like Stripe and WeChat are with their provider: expiring
+    # it while the transaction is still being mined left the organizer holding
+    # money for an order that no longer existed, and the payment (bound to this
+    # order's id) could never be claimed by a new one.
+    if item.payment_provider == "evm" && item.provider_ref.present?
+      case Ticketing::CryptoPaymentCheck.call(item)
+      when :paid then return
+      when :pending
+        item.update!(reserved_until: 10.minutes.from_now)
+        return
+      end
+    end
+
+    # Free-with-reservation edge cases and crypto orders with nothing in
+    # flight share the same expiry. Legacy pending rows with no reserved_until
+    # are skipped by the query and left alone.
     item.timeout
   end
 
@@ -77,8 +124,8 @@ class TicketingSweeperJob < ApplicationJob
       # NOTPAY / CLOSED / REVOKED / PAYERROR — close first so it cannot be
       # paid after the seat goes back, THEN expire. Order matters: the reverse
       # leaves a window where the order is free and still payable.
-      WechatPayGateway.close_order(setting, item.id)
-      item.timeout
+      item.timeout if order["order_missing"] || order["trade_state"] == "CLOSED" ||
+        WechatPayGateway.close_order(setting, item.id)
     end
   end
 end

@@ -69,6 +69,24 @@ class Api::V1::EventRolesControllerTest < ActionDispatch::IntegrationTest
     assert_response :created
   end
 
+  test "a judge cannot manage event roles or promote themselves" do
+    owner = create_user
+    judge = create_user
+    group = create_group(owner: owner)
+    event = create_event(group: group, owner: owner)
+    judge_role = event.event_roles.create!(item_id: judge.id, item_type: "User", role: "judge")
+
+    post "/api/v1/events/#{event.id}/event_roles",
+      params: { event_role: { item_id: create_user.id, item_type: "User", role: "co_host" } },
+      headers: auth_headers(judge)
+    assert_response :forbidden
+
+    patch "/api/v1/events/#{event.id}/event_roles/#{judge_role.id}",
+      params: { event_role: { role: "co_host" } }, headers: auth_headers(judge)
+    assert_response :forbidden
+    assert_equal "judge", judge_role.reload.role
+  end
+
   test "create validates role inclusion" do
     owner = create_user
     group = create_group(owner: owner)

@@ -7,6 +7,8 @@ class VerifiedPhoneAccountLinker
     User.transaction do
       [from, into].sort_by(&:id).each(&:lock!)
       raise Conflict, "当前账号已绑定手机号，请重新登录后重试" if from.phone.present?
+      # Folding this account into a deactivated one would deactivate it too.
+      raise Conflict, "该手机号对应的账号已注销" if into.deprecated?
       carry = {}
       %w[email wechat_openid wechat_unionid eth sol].each do |field|
         value = from[field]
@@ -23,7 +25,10 @@ class VerifiedPhoneAccountLinker
       carry["social_links"] = from.social_links.to_h.merge(into.social_links.to_h)
       # Never silently discard or transfer platform administration rights.
       raise Conflict, "管理员账号请联系管理员处理关联" if from.permissions.present?
-      UserMerger.call(from: from, into: into)
+      # Conflicts were refused above, so the phone account keeps whatever both
+      # hold; `carry` then fills in what only `from` had.
+      UserMerger.call(from: from, into: into, name: :into,
+                      **UserMerger::IDENTITIES.keys.index_with(:into))
       into.update!(carry)
       GroupInvite.auto_accept_ticket_invites_for(into)
       GroupInvite.auto_accept_phone_invites_for(into)

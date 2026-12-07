@@ -45,15 +45,35 @@ Rails.application.configure do
       class: "SiteNotificationReminderJob",
       description: "Create deduplicated station-only event reminders"
     },
+    ticket_waitlist: {
+      cron: "* * * * *",
+      class: "TicketWaitlistJob",
+      description: "Offer available paid tickets to waitlisted buyers"
+    },
     poll_auto_close: {
       cron: "*/5 * * * *",
       class: "PollAutoCloseJob",
       description: "Stamp closed_at on polls past their deadline and notify author + voters once"
     },
+    ticket_refund_recovery: {
+      cron: "*/5 * * * *",
+      class: "TicketRefundRecoveryJob",
+      description: "Recover interrupted Stripe and WeChat ticket refunds"
+    },
+    direct_message_digest: {
+      cron: "*/30 * * * *",
+      class: "DirectMessageDigestJob",
+      description: "Email people with direct messages unread for 30+ minutes, at most once a day"
+    },
     stripe_reconciliation: {
       cron: "17 4 * * *", # daily, off-peak
       class: "StripeReconciliationJob",
       description: "Find orders refunded/disputed at Stripe but still paid locally"
+    },
+    search_log_cleanup: {
+      cron: "43 4 * * *", # daily, off-peak
+      class: "SearchLogCleanupJob",
+      description: "Delete search log rows older than 90 days"
     }
   }
 

@@ -2,14 +2,20 @@ class Api::V1::CommentsController < Api::BaseController
   include ContentSafetyGate
   # Comment threads render on public event/group pages.
   skip_before_action :authenticate!, only: :index
+  before_action :authenticate_optional!, only: :index
   before_action :set_comment, only: %i[remove]
 
   # POST /api/v1/comments
   def create
     return unless safe_text_submission?(comment_params, scene: 2)
     comment = Comment.new(comment_params.merge(user: current_user))
+    if comment.item_type == "Event" && comment.item.is_a?(Event) &&
+        !EventPolicy.new(current_user, comment.item).private_track_access?
+      return render_not_found
+    end
     if comment.save
       CommentMailer.feedback(comment_id: comment.id).deliver_later if comment.comment_type == "feedback"
+      InboxNotice.for_comment(comment)
       render json: CommentBlueprint.render(comment), status: :created
     else
       render_error(comment.errors.full_messages.join(", "))
@@ -47,6 +53,13 @@ class Api::V1::CommentsController < Api::BaseController
     comments = comments.where(item_type: params[:item_type]) if params[:item_type].present?
     comments = comments.where(item_id: params[:item_id]) if params[:item_id].present?
     comments = comments.where(user_id: params[:user_id]) if params[:user_id].present?
+    if params[:comment_type] == "recommendation" && current_user
+      comments = comments.where.not(user_id: current_user.blocks.select(:target_user_id))
+    end
+    private_events = Event.where(track_id: Track.private_tracks.select(:id))
+    accessible_events = private_events.with_track_access(current_user)
+    hidden_events = private_events.where.not(id: accessible_events.select(:id))
+    comments = comments.where("item_type IS DISTINCT FROM 'Event' OR item_id NOT IN (?)", hidden_events.select(:id))
     return render_newest_cursor(comments, blueprint: CommentBlueprint) if params[:cursor].present?
     render_collection comments.order(created_at: :desc, id: :desc), blueprint: CommentBlueprint
   end
@@ -71,8 +84,6 @@ class Api::V1::CommentsController < Api::BaseController
 
   def set_comment
     @comment = Comment.find(params[:id])
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
   def comment_params

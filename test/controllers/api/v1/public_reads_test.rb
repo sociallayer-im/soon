@@ -63,8 +63,53 @@ class PublicReadsTest < ActionDispatch::IntegrationTest
     assert_equal 1, json_response["memberships_count"]
     assert_equal [track.id], json_response["tracks"].map { |t| t["id"] }
     assert_equal [venue.id], json_response["venues"].map { |v| v["id"] }
-    assert_equal "owner", json_response["memberships"].first["role"]
-    assert_not json_response["memberships"].first["user"].key?("email")
+    # The roster is no longer embedded (GET /groups/:id/memberships has it);
+    # the owner and the counts are.
+    assert_not json_response.key?("memberships")
+    assert_equal owner.id, json_response["owner"]["id"]
+    assert_not json_response["owner"].key?("email")
+    assert_equal 0, json_response["managers_count"]
+    assert_not json_response.key?("current_membership"), "anonymous: no viewer row"
+  end
+
+  test "group detail never embeds the roster, even when asked" do
+    owner = create_user
+    group = create_group(owner: owner)
+    get "/api/v1/groups/#{group.id}?include=memberships"
+    assert_response :success
+    assert_not json_response.key?("memberships")
+    assert_equal owner.id, json_response.dig("owner", "id")
+  end
+
+  test "group detail carries the signed-in viewer's own membership" do
+    owner = create_user
+    member = create_user
+    stranger = create_user
+    group = create_group(owner: owner)
+    group.add_member(member.id, "member")
+
+    get "/api/v1/groups/#{group.id}", headers: auth_headers(member)
+    assert_equal "member", json_response.dig("current_membership", "role")
+    assert_equal member.id, json_response.dig("current_membership", "user", "id")
+
+    get "/api/v1/groups/#{group.id}", headers: auth_headers(owner)
+    assert_equal "owner", json_response.dig("current_membership", "role")
+
+    get "/api/v1/groups/#{group.id}", headers: auth_headers(stranger)
+    assert json_response.key?("current_membership")
+    assert_nil json_response["current_membership"]
+  end
+
+  test "member roster is ordered owner, managers, members" do
+    owner = create_user
+    group = create_group(owner: owner)
+    m1 = create_user
+    mgr = create_user
+    group.add_member(m1.id, "member")
+    group.add_member(mgr.id, "manager")
+    get "/api/v1/groups/#{group.id}/memberships"
+    assert_response :success
+    assert_equal %w[owner manager member], json_response["data"].map { |m| m["role"] }
   end
 
   test "group detail includes parent and children" do

@@ -70,13 +70,16 @@ class TicketItemTest < ActiveSupport::TestCase
     assert_equal 1, @event.reload.participant_count
   end
 
-  test "cancel releases resources and a later timeout raises instead of double-releasing" do
+  test "cancel releases resources and a later timeout produces no second transition" do
     item = build_item
     item.cancel
     assert_equal "cancelled", item.status
     assert_equal 6, @ticket.reload.quantity
 
-    assert_raises(TicketItem::InvalidTransition) { item.timeout }
+    assert_no_difference "Ticketing::Activity.count" do
+      item.timeout
+    end
+    assert_equal "cancelled", item.reload.status
     assert_equal 6, @ticket.reload.quantity
   end
 

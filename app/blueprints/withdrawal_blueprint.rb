@@ -8,10 +8,13 @@ class WithdrawalBlueprint < Blueprinter::Base
   fields :amount, :currency, :status, :bank_name, :bank_account_number,
          :bank_account_name, :note, :processed_at, :created_at
 
+  # The pool is shared, so a manager looking at its history needs to know
+  # which of them asked for each payout.
+  field :requested_by do |w| w.user.nickname.presence || w.user.name end
+
   view :admin do
     fields :group_id, :user_id, :processed_by_id
     field :group_name do |w| w.group.name end
-    field :requested_by do |w| w.user.nickname || w.user.name end
     field :processed_by_name do |w| w.processed_by&.nickname || w.processed_by&.name end
   end
 end

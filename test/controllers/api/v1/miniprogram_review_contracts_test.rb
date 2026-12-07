@@ -51,17 +51,6 @@ class Api::V1::MiniprogramReviewContractsTest < ActionDispatch::IntegrationTest
     assert_equal [@event.id,guest_event.id].sort,ids.sort
   end
 
-  test "team registration list exposes admission without inventing RSVP rows" do
-    EventRole.create!(event:@event,role:"speaker",item_type:"User",item_id:@viewer.id,display_name:"嘉宾")
-    assert_no_difference "Participant.count" do
-      get "/api/v1/registrations",params:{team:true,limit:1},headers:auth_headers(@viewer)
-    end
-    assert_response :success
-    assert_equal [@event.id],json_response["data"].map { |row| row["id"] }
-    assert_equal true,json_response["data"].first["is_event_team"]
-    assert_nil json_response["meta"]["next_page"]
-  end
-
   test "ranked account picker follows first and paginates without duplicates or private profiles" do
     followed=create_user
     hidden=create_user(data:{visibility:"private"})
@@ -135,6 +124,17 @@ class Api::V1::MiniprogramReviewContractsTest < ActionDispatch::IntegrationTest
     assert_response :forbidden
   end
 
+  test "team registration list exposes admission without inventing RSVP rows" do
+    EventRole.create!(event:@event,role:"speaker",item_type:"User",item_id:@viewer.id,display_name:"嘉宾")
+    assert_no_difference "Participant.count" do
+      get "/api/v1/registrations",params:{team:true,limit:1},headers:auth_headers(@viewer)
+    end
+    assert_response :success
+    assert_equal [@event.id],json_response["data"].map { |row| row["id"] }
+    assert_equal true,json_response["data"].first["is_event_team"]
+    assert_nil json_response["meta"]["next_page"]
+  end
+
   test "mine orders do not require a public handle and never reveal another buyers order" do
     @viewer.update!(name:nil)
     ticket=create_ticket(event:@event)
@@ -147,5 +147,4 @@ class Api::V1::MiniprogramReviewContractsTest < ActionDispatch::IntegrationTest
     get "/api/v1/tickets/list",params:{event_id:@event.id,mine:true}
     assert_response :unauthorized
   end
-
 end

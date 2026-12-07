@@ -24,6 +24,12 @@ class Withdrawal < ApplicationRecord
   validates :status, inclusion: { in: STATUSES }
   validates :amount, numericality: { only_integer: true, greater_than: 0 }
   validates :bank_name, :bank_account_number, :bank_account_name, presence: true
+  # An operator types this into a transfer by hand, so store what the bank
+  # expects rather than what was pasted: a card number copied as
+  # "6222 0000 1234" loses its spaces. Deliberately no format rule beyond
+  # that — managers also give non-bank accounts here (an Alipay login is an
+  # email or a phone number), and the operator, not a regex, is the judge.
+  before_validation :normalize_bank_details, on: :create
 
   # WeChat takes 1%, sola takes 3% of NET revenue (gross minus whatever was
   # refunded back to the buyer) — see WECHAT_MERCHANT_MATERIALS.md. Kept as
@@ -45,27 +51,84 @@ class Withdrawal < ApplicationRecord
     Membership.active.exists?(user_id: user.id, group_id: group.id, role: %w[owner manager])
   end
 
+  # A refund on a WeChat order can keep the service fee (see
+  # Group#wechat_refund_fee_mode). Listed here because the balance arithmetic
+  # below is where each mode ends up meaning something.
+  REFUND_FEE_MODES = %w[none organizer buyer].freeze
+
+  # Revenue becomes withdrawable when the thing it was paid for has happened:
+  # an event's orders once the event has ended, and an order with no event
+  # (a group pass, a membership card) this long after it was paid. Until then
+  # the money stays in the pool, so a refund — the buyer cancelling, the
+  # organizer calling the event off — is paid from the group's own takings
+  # rather than from everyone else's.
+  HOLD_WITHOUT_EVENT = 7.days
+
+  SETTLED_SQL = <<~SQL.squish.freeze
+    COALESCE(events.end_time, events.start_time) <= :now OR
+    (events.id IS NULL AND COALESCE(ticket_items.paid_at, ticket_items.created_at) <= :cutoff)
+  SQL
+
   # WeChat orders under this group. Left-joined to event (not inner) and
   # matched on either the order's own group_id (set today for ticket_type
   # == "group" rows) or its event's group_id (the common, ticket_type ==
   # "event" case) — an inner join alone would silently drop any order whose
   # event_id happens to be null.
-  def self.wechat_ticket_items(group, currency: "cny")
-    TicketItem.left_outer_joins(:event)
-              .where(payment_provider: "wechat", status: %w[succeeded partially_refunded], currency: currency)
-              .where("ticket_items.group_id = :gid OR events.group_id = :gid", gid: group.id)
+  def self.wechat_orders(group, statuses:, currency: "cny", settled_only: false)
+    scope = TicketItem.left_outer_joins(:event)
+                      .where(payment_provider: "wechat", status: statuses, currency: currency)
+                      .where("ticket_items.group_id = :gid OR events.group_id = :gid", gid: group.id)
+    return scope unless settled_only
+
+    scope.where(SETTLED_SQL, now: Time.current, cutoff: HOLD_WITHOUT_EVENT.ago)
   end
 
-  # Gross charges minus whatever has actually been refunded back to the buyer
-  # on those same orders. A partially_refunded order's `amount` column still
-  # holds the ORIGINAL charge — without netting the refund out, withdrawable
-  # balance would include money the platform already paid back and no longer
-  # holds.
-  def self.wechat_net_amount(group, currency: "cny")
-    items = wechat_ticket_items(group, currency: currency)
-    gross = items.sum(:amount)
-    refunded = Refund.where(ticket_item_id: items.select(:id), status: %w[pending succeeded]).sum(:amount)
-    gross - refunded
+  # Where a group's WeChat money stands, before withdrawals — over all its
+  # orders, or only those whose revenue has settled (see HOLD_WITHOUT_EVENT).
+  #
+  # Per order of amount A, with refunds that paid the buyer P and kept fees F
+  # (F_buyer withheld from the buyer, F_org charged to the group):
+  #
+  #   kept     = A − P − F_buyer          the part of the order not refunded
+  #   group's  = kept × 96% − F_org
+  #
+  # A refund that keeps no fee (mode "none", and every refund made before the
+  # modes existed) reduces to the old rule, 96% of what was not refunded.
+  # Refunds count while pending as well as once succeeded: a pending one has
+  # been sent to WeChat and leaves the merchant account within minutes.
+  #
+  # F_org is summed over fully refunded orders too. Such an order holds no
+  # money, but in "organizer" mode the fee on it is still owed.
+  def self.position(group, currency: "cny", settled_only: false)
+    live = wechat_orders(group, statuses: %w[succeeded partially_refunded], currency: currency, settled_only: settled_only)
+    every = wechat_orders(group, statuses: %w[succeeded partially_refunded refunded], currency: currency, settled_only: settled_only)
+    counted = %w[succeeded pending]
+
+    gross = live.sum(:amount)
+    refunds = Refund.where(ticket_item_id: live.select(:id), status: counted)
+    paid = refunds.group(:status).sum(:amount)
+    buyer_fees = refunds.where(fee_bearer: "buyer").sum(:fee_amount)
+    organizer_fees = Refund.where(ticket_item_id: every.select(:id), status: counted, fee_bearer: "organizer").sum(:fee_amount)
+
+    kept = gross - paid.values.sum - buyer_fees
+    after_fee = kept * NET_NUM / NET_DEN
+    {
+      gross: gross,
+      refunded: paid["succeeded"].to_i,
+      refunding: paid["pending"].to_i,
+      # The fee on what was kept, plus what refunds withheld from buyers.
+      service_fee: kept - after_fee + buyer_fees,
+      refund_fees: organizer_fees,
+      net: after_fee - organizer_fees
+    }
+  end
+
+  # What the group has in the pool that no withdrawal has claimed — settled
+  # or not. Negative when refunds (or their fees) have outrun what was left
+  # after earlier withdrawals. A refund may not take this below zero: that
+  # would be paying a buyer back with other groups' money.
+  def self.unclaimed_funds(group, currency: "cny")
+    position(group, currency: currency)[:net] - withdrawn_amount(group, currency: currency)
   end
 
   def self.withdrawn_amount(group, currency: "cny")
@@ -79,18 +142,62 @@ class Withdrawal < ApplicationRecord
     where(group: group, currency: currency, status: "completed").sum(:amount)
   end
 
-  # What's left to withdraw right now: 96% of net WeChat revenue, minus
-  # whatever has already been requested by ANY manager of this group
-  # (pending counts too, so a second request — by the same or a different
-  # manager — can't double-claim the same money while the first is still
-  # awaiting settlement) or paid out.
+  # Everything a manager needs to check the number they are about to withdraw:
+  # what came in, what went back to buyers, what the fees were, what is still
+  # held until its event ends, and what has already been asked for or paid.
+  def self.breakdown(group, currency: "cny")
+    total = position(group, currency: currency)
+    settled = position(group, currency: currency, settled_only: true)
+    by_status = where(group: group, currency: currency, status: %w[pending completed]).group(:status).sum(:amount)
+    pending = by_status["pending"].to_i
+    completed = by_status["completed"].to_i
+    # Never more than the group has overall: fees owed on a refunded upcoming
+    # event come out of what has already settled.
+    withdrawable = [ settled[:net], total[:net] ].min
+    {
+      currency: currency,
+      gross_amount: total[:gross],
+      refunded_amount: total[:refunded],
+      refunding_amount: total[:refunding],
+      fee_amount: total[:service_fee],
+      fee_percent: Ticketing::RefundTerms.fee_percent,
+      refund_fee_amount: total[:refund_fees],
+      refund_fee_mode: group.wechat_refund_fee_mode,
+      # Paid for events that have not ended yet (or passes bought in the last
+      # few days): the group's, but not withdrawable until then.
+      held_amount: [ total[:net] - withdrawable, 0 ].max,
+      hold_days_without_event: HOLD_WITHOUT_EVENT.in_days.to_i,
+      pending_amount: pending,
+      total_withdrawn: completed,
+      available_amount: [ withdrawable - pending - completed, 0 ].max,
+      # Refunds, or the fees on them, that landed after the money had already
+      # been withdrawn. The group's next sales make it up before anything
+      # becomes withdrawable again.
+      overdrawn_amount: [ pending + completed - total[:net], 0 ].max
+    }
+  end
+
+  # What's left to withdraw right now: the group's share of its SETTLED WeChat
+  # revenue, minus whatever has already been requested by ANY manager of this
+  # group (pending counts too, so a second request — by the same or a
+  # different manager — can't double-claim the same money while the first is
+  # still awaiting settlement) or paid out.
   #
   # Callers that go on to CREATE a withdrawal from this number must call it
   # inside a `group.with_lock` block (see WithdrawalsController#create) —
   # read here, then insert elsewhere, races two managers' concurrent
   # requests onto the same balance exactly as a single user's two tabs would.
   def self.available_balance(group, currency: "cny")
-    net_total = wechat_net_amount(group, currency: currency) * NET_NUM / NET_DEN
-    [ net_total - withdrawn_amount(group, currency: currency), 0 ].max
+    breakdown(group, currency: currency)[:available_amount]
+  end
+
+  private
+
+  def normalize_bank_details
+    self.bank_name = bank_name.to_s.strip
+    self.bank_account_name = bank_account_name.to_s.strip
+    number = bank_account_number.to_s.strip
+    compact = number.gsub(/[\s-]+/, "")
+    self.bank_account_number = compact.match?(/\A\d+\z/) ? compact : number
   end
 end

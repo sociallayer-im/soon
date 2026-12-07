@@ -31,6 +31,105 @@ class EventBrowseTest < ActionDispatch::IntegrationTest
     assert_equal [past.id], json_response["data"].map { |e| e["id"] }
   end
 
+  # The group page's search box sends search_title without a collection: it
+  # searches upcoming and ended together, ranked like global search, and keeps
+  # every occurrence of a recurring series.
+  test "title search without a collection ranks upcoming first and keeps each occurrence" do
+    owner = create_user
+    group = create_group(owner: owner)
+    ev = ->(title, days, **a) {
+      create_event(group: group, owner: owner, status: "published", title: title,
+        start_time: days.days.from_now, end_time: days.days.from_now + 2.hours, **a)
+    }
+    later = ev.("Big AI night", 9)
+    exact = ev.("AI", 5)
+    ended = ev.("AI Demo Day", -10)
+    weekly1 = ev.("AI weekly", 2, recurring_id: "w")
+    weekly2 = ev.("AI weekly", 3, recurring_id: "w")
+    ev.("Chiang Mai market", 1)
+
+    get "/api/v1/events", params: { group_id: group.id, search_title: "ai" }
+    assert_equal [ exact.id, weekly1.id, weekly2.id, later.id, ended.id ], json_response["data"].map { |e| e["id"] }
+
+    # Inside a tab, the tab's own order and filter still apply.
+    get "/api/v1/events", params: { group_id: group.id, search_title: "ai", collection: "past" }
+    assert_equal [ ended.id ], json_response["data"].map { |e| e["id"] }
+  end
+
+  # The schedule's day strip marks days with events from these dates alone.
+  test "days lists the local dates events start on, with the schedule's filters" do
+    owner = create_user
+    group = create_group(owner: owner, timezone: "Asia/Shanghai")
+    tz = ActiveSupport::TimeZone["Asia/Shanghai"]
+    at = ->(s) { tz.parse(s) }
+    late = create_event(group: group, owner: owner, start_time: at.("2026-12-08 23:30"), end_time: at.("2026-12-08 23:50"))
+    create_event(group: group, owner: owner, start_time: at.("2026-12-08 10:00"), end_time: at.("2026-12-08 11:00"))
+    create_event(group: group, owner: owner, start_time: at.("2026-12-10 10:00"), end_time: at.("2026-12-12 10:00"))
+    create_event(group: group, owner: owner, start_time: at.("2026-12-11 10:00"), end_time: at.("2026-12-11 11:00"), status: "draft")
+    create_event(group: group, owner: owner, start_time: at.("2026-12-20 10:00"), end_time: at.("2026-12-20 11:00"))
+    window = { group_id: group.id, start_date: "2026-12-07", end_date: "2026-12-13", timezone: "Asia/Shanghai" }
+
+    get "/api/v1/events/days", params: window
+    assert_response :success
+    # 23:30 in Shanghai is 15:30 UTC: still the 8th locally. Drafts and
+    # events outside the window are left out.
+    assert_equal %w[2026-12-08 2026-12-10], json_response["days"]
+
+    get "/api/v1/events/days", params: window.merge(skip_multi_day: 1)
+    assert_equal %w[2026-12-08], json_response["days"]
+
+    viewer = create_user
+    create_participant(event: late, user: viewer)
+    get "/api/v1/events/days", params: window.merge(joined: 1), headers: auth_headers(viewer)
+    assert_equal %w[2026-12-08], json_response["days"]
+    get "/api/v1/events/days", params: window.merge(joined: 1)
+    assert_equal [], json_response["days"]
+
+    get "/api/v1/events/days", params: window.merge(end_date: "2027-03-01")
+    assert_response :bad_request
+  end
+
+  test "the schedule view carries only what a card draws" do
+    owner = create_user
+    group = create_group(owner: owner)
+    track = create_track(group: group)
+    event = create_event(group: group, owner: owner, track_id: track.id, tags: ["dev"])
+    viewer = create_user
+    create_participant(event: event, user: viewer)
+
+    get "/api/v1/events", params: { group_id: group.id, view: "schedule" }, headers: auth_headers(viewer)
+    assert_response :success
+    row = json_response["data"].first
+    assert_equal event.id, row["id"]
+    assert_equal({ "id" => track.id, "title" => track.title }, row["track"])
+    assert_equal %w[id image_url name nickname], row["owner"].keys.sort
+    assert row["is_attending"]
+    %w[group tickets ticket_price content image_url participant_count].each do |key|
+      assert_not row.key?(key), "#{key} is not part of a schedule card"
+    end
+  end
+
+  # A schedule asks for the days it shows: an event that began earlier but is
+  # still on belongs to them too.
+  test "overlap keeps multi-day events that started before the window, and days covers each day" do
+    owner = create_user
+    group = create_group(owner: owner, timezone: "Asia/Shanghai")
+    tz = ActiveSupport::TimeZone["Asia/Shanghai"]
+    long = create_event(group: group, owner: owner, start_time: tz.parse("2026-12-09 10:00"), end_time: tz.parse("2026-12-11 18:00"))
+    create_event(group: group, owner: owner, start_time: tz.parse("2026-12-08 10:00"), end_time: tz.parse("2026-12-08 11:00"))
+    day = { group_id: group.id, start_date: "2026-12-10", end_date: "2026-12-10" }
+
+    get "/api/v1/events", params: day.merge(view: "schedule")
+    assert_empty json_response["data"], "without overlap only starts count"
+
+    # No timezone given: the group's applies.
+    get "/api/v1/events", params: day.merge(view: "schedule", overlap: 1)
+    assert_equal [ long.id ], json_response["data"].map { |e| e["id"] }
+
+    get "/api/v1/events/days", params: { group_id: group.id, start_date: "2026-12-07", end_date: "2026-12-13", overlap: 1 }
+    assert_equal %w[2026-12-08 2026-12-09 2026-12-10 2026-12-11], json_response["days"]
+  end
+
   test "filters: search_title, tags, track, venue, pinned, skip_recurring" do
     owner = create_user
     group = create_group(owner: owner)
@@ -116,6 +215,45 @@ class EventBrowseTest < ActionDispatch::IntegrationTest
     post "/api/v1/events/#{pending.id}/approve", headers: auth_headers(owner)
     assert_response :success
     assert_equal "published", pending.reload.status
+  end
+
+  test "pending_approval marks events with the viewer's own state" do
+    owner = create_user
+    group = create_group(owner: owner)
+    pending = create_event(group: group, owner: owner, status: "pending")
+    create_comment(user: owner, item: pending, comment_type: "star")
+
+    get "/api/v1/events/pending_approval", headers: auth_headers(owner)
+    row = json_response["data"].first
+    assert row["is_starred"]
+    assert row["is_owner"]
+    assert_equal false, row["is_attending"]
+    assert_not row.key?("content"), "lists leave the description out"
+  end
+
+  test "pending_approval narrows to one managed group by id or handle" do
+    owner = create_user
+    group = create_group(owner: owner)
+    other = create_group(owner: owner)
+    mine = create_event(group: group, owner: owner, status: "pending")
+    theirs = create_event(group: other, owner: owner, status: "pending")
+
+    get "/api/v1/events/pending_approval", headers: auth_headers(owner)
+    assert_equal [mine.id, theirs.id].sort, json_response["data"].map { |e| e["id"] }.sort
+
+    [group.id, group.name].each do |key|
+      get "/api/v1/events/pending_approval", params: { group_id: key }, headers: auth_headers(owner)
+      assert_response :success
+      assert_equal [mine.id], json_response["data"].map { |e| e["id"] }, "group_id=#{key}"
+    end
+
+    stranger_group = create_group(owner: create_user)
+    create_event(group: stranger_group, owner: stranger_group.memberships.first.user, status: "pending")
+    get "/api/v1/events/pending_approval", params: { group_id: stranger_group.id }, headers: auth_headers(owner)
+    assert_empty json_response["data"], "an unmanaged group yields nothing"
+
+    get "/api/v1/events/pending_approval", params: { group_id: "no-such-group" }, headers: auth_headers(owner)
+    assert_empty json_response["data"]
   end
 
   test "manager can check in a participant" do

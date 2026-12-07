@@ -10,4 +10,9 @@ class StripeSettingBlueprint < Blueprinter::Base
   field :delayed_confirmation do |setting|
     setting.webhook_secret.blank?
   end
+  # How many ticket prices charge to this key right now — removing the key
+  # leaves each of them unbuyable, so the settings UI says so before it does.
+  field :tickets_count do |setting|
+    setting.payment_methods.count
+  end
 end

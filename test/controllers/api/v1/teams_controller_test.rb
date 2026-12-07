@@ -158,17 +158,17 @@ class Api::V1::TeamsControllerTest < ActionDispatch::IntegrationTest
 
     # As a member, so the private badges are actually rendered — an anonymous
     # request would skip them and the query count would prove nothing.
-    few = count_queries { get "/api/v1/groups/#{@group.id}", headers: auth_headers(@member) }
+    few = count_queries { get "/api/v1/groups/#{@group.id}/memberships", headers: auth_headers(@member) }
     10.times { create_membership(user: create_user, group: @group) }
-    many = count_queries { get "/api/v1/groups/#{@group.id}", headers: auth_headers(@member) }
+    many = count_queries { get "/api/v1/groups/#{@group.id}/memberships", headers: auth_headers(@member) }
     assert_equal few, many,
-      "group detail went from #{few} to #{many} queries as the roster grew"
+      "the roster went from #{few} to #{many} queries as it grew"
 
-    membership = json_response["memberships"].find { |m| m["user"]["id"] == @member.id }
+    membership = json_response["data"].find { |m| m["user"]["id"] == @member.id }
     assert_equal [ team.id ], membership["teams"].map { |t| t["id"] }
     assert_equal team.name, membership["teams"].first["name"]
 
-    plain = json_response["memberships"].find { |m| m["user"]["id"] == @owner.id }
+    plain = json_response["data"].find { |m| m["user"]["id"] == @owner.id }
     assert_empty plain["teams"]
   end
 
@@ -179,8 +179,8 @@ class Api::V1::TeamsControllerTest < ActionDispatch::IntegrationTest
     shown  = create_team(group: @group, users: [ @member ], is_public: true)
 
     badges = ->(headers) {
-      get "/api/v1/groups/#{@group.id}", headers: headers
-      json_response["memberships"].find { |m| m["user"]["id"] == @member.id }["teams"].map { |t| t["id"] }
+      get "/api/v1/groups/#{@group.id}/memberships", headers: headers
+      json_response["data"].find { |m| m["user"]["id"] == @member.id }["teams"].map { |t| t["id"] }
     }
 
     assert_equal [ shown.id ], badges.({})
@@ -188,11 +188,7 @@ class Api::V1::TeamsControllerTest < ActionDispatch::IntegrationTest
     assert_equal [ secret.id, shown.id ].sort, badges.(auth_headers(@member)).sort
     assert_equal [ secret.id, shown.id ].sort, badges.(auth_headers(@owner)).sort
 
-    # The same rule on the other two endpoints that render a membership.
-    get "/api/v1/groups/#{@group.id}/memberships"
-    assert_equal [ shown.id ],
-      json_response["data"].find { |m| m["user"]["id"] == @member.id }["teams"].map { |t| t["id"] }
-
+    # The same rule on the other endpoint that renders a membership.
     get "/api/v1/users/#{@member.id}/groups"
     assert_equal [ shown.id ], json_response.first["teams"].map { |t| t["id"] }
     get "/api/v1/users/#{@member.id}/groups", headers: auth_headers(@member)
@@ -204,22 +200,22 @@ class Api::V1::TeamsControllerTest < ActionDispatch::IntegrationTest
     admin = create_user
     admin.update!(admin: true)
 
-    get "/api/v1/groups/#{@group.id}", headers: auth_headers(admin)
-    badges = json_response["memberships"].find { |m| m["user"]["id"] == @member.id }["teams"]
+    get "/api/v1/groups/#{@group.id}/memberships", headers: auth_headers(admin)
+    badges = json_response["data"].find { |m| m["user"]["id"] == @member.id }["teams"]
     assert_equal [ secret.id ], badges.map { |t| t["id"] }
   end
 
   # Every group-detail renderer has to pass the viewer, not just #show —
   # otherwise a manager who edits the group gets a response with the private
   # badges stripped out and the roster appears to lose them.
-  test "the group update response still carries the viewer's badges" do
-    secret = create_team(group: @group, users: [ @member ])
+  test "the group update response still carries the viewer's own membership" do
+    secret = create_team(group: @group, users: [ @owner ])
 
     patch "/api/v1/groups/#{@group.id}", params: { group: { bio: "hi" } },
           headers: auth_headers(@owner)
     assert_response :success
-    badges = json_response["memberships"].find { |m| m["user"]["id"] == @member.id }["teams"]
-    assert_equal [ secret.id ], badges.map { |t| t["id"] }
+    assert_equal "owner", json_response.dig("current_membership", "role")
+    assert_equal [ secret.id ], json_response["current_membership"]["teams"].map { |t| t["id"] }
   end
 
   test "a signed-in group detail response is never cached" do
@@ -230,6 +226,20 @@ class Api::V1::TeamsControllerTest < ActionDispatch::IntegrationTest
     # stored anywhere shared.
     get "/api/v1/groups/#{@group.id}", headers: auth_headers(@member)
     assert_no_match(/max-age=30/, response.headers["Cache-Control"].to_s)
+  end
+
+  # The edge cache serves a stored copy to any request whose Vary headers
+  # match. Without Authorization in Vary a signed-in manager got the
+  # anonymous copy — no current_membership, so no edit button.
+  test "group detail and the event list vary on Authorization, CORS Vary kept" do
+    [ "/api/v1/groups/#{@group.id}", "/api/v1/events" ].each do |path|
+      get path, headers: { "Origin" => "https://example.com" }
+      vary = response.headers["Vary"].to_s.split(",").map(&:strip)
+      assert_includes vary, "Authorization", path
+      assert_includes vary, "Origin", path
+      get path, headers: auth_headers(@member)
+      assert_includes response.headers["Vary"].to_s.split(",").map(&:strip), "Authorization", path
+    end
   end
 
   test "a team-restricted board is visible to its team and to nobody else" do

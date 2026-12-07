@@ -10,7 +10,7 @@
   </tr>
   <tr>
     <td style="padding: 6px 0; color: #6b7280;">Amount</td>
-    <td style="padding: 6px 0; color: #111827; text-align: right;"><%= @withdrawal.amount %> <%= @withdrawal.currency.upcase %></td>
+    <td style="padding: 6px 0; color: #111827; text-align: right;"><%= format("%.2f", @withdrawal.amount / 100.0) %> <%= @withdrawal.currency.upcase %></td>
   </tr>
   <tr>
     <td style="padding: 6px 0; color: #6b7280;">Bank account</td>

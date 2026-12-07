@@ -1,6 +1,98 @@
 require "test_helper"
 
 class Api::V1::MembershipsControllerTest < ActionDispatch::IntegrationTest
+  test "membership check returns only active eligibility to a group manager" do
+    group = create_group(owner: create_user)
+    manager = create_user
+    member = create_user
+    member.update!(phone: "+8613800138000")
+    create_membership(group: group, user: manager, role: "manager")
+    membership = create_membership(group: group, user: member, role: "member")
+    path = "/api/v1/groups/#{group.id}/memberships/check"
+    query = { email: " #{member.email.upcase} " }
+    headers = auth_headers(manager)
+
+    post path, params: query, as: :json
+    assert_response :unauthorized
+    post path, params: query, headers: auth_headers(member), as: :json
+    assert_response :forbidden
+
+    [query, { phone: "13800138000" }].each do |input|
+      post path, params: input, headers: headers, as: :json
+      assert_response :ok
+      assert_equal({ "member" => true, "ticket_valid" => false }, json_response)
+      assert_includes response.headers["Cache-Control"], "no-store"
+    end
+
+    membership.update!(expires_at: 1.minute.ago)
+    [query, { email: "unregistered@example.org" }].each do |input|
+      post path, params: input, headers: headers, as: :json
+      assert_response :ok
+      assert_equal({ "member" => false, "ticket_valid" => false }, json_response)
+    end
+
+    [{}, query.merge(phone: member.phone), { phone: "invalid" }, { email: ["bad"] }].each do |input|
+      post path, params: input, headers: headers, as: :json
+      assert_response :unprocessable_entity
+    end
+  end
+
+  test "membership check reports a valid group pass on the group's local date" do
+    travel_to Time.utc(2026, 12, 2, 18) do
+      owner = create_user
+      user = create_user
+      group = create_group(owner: owner, timezone: "Asia/Shanghai")
+      create_membership(group: group, user: user)
+      event = create_group_ticket_event(group: group, owner: owner)
+      path = "/api/v1/groups/#{group.id}/memberships/check"
+      check = -> {
+        post path, params: { email: user.email }, headers: auth_headers(owner), as: :json
+        assert_response :ok
+        assert_equal true, json_response["member"]
+        json_response["ticket_valid"]
+      }
+
+      expired = create_ticket(event: event, start_date: Date.new(2026, 12, 1), end_date: Date.new(2026, 12, 2))
+      current = create_ticket(event: event, days_allowed: [Date.new(2026, 12, 3)])
+      attrs = { user: user, group: group, event: event, ticket_type: "group" }
+      TicketItem.create!(**attrs, ticket: expired, status: "succeeded")
+      item = TicketItem.create!(**attrs, ticket: current, status: "pending")
+
+      assert_equal false, check.call
+      item.update!(status: "succeeded")
+      assert_equal true, check.call
+      item.update!(group_pass_revoked_at: Time.current)
+      assert_equal false, check.call
+    end
+  end
+
+  test "email lookup requires group management and returns only matching members" do
+    owner = create_user
+    manager = create_user
+    member = create_user
+    outsider = create_user
+    group = create_group(owner: owner)
+    create_membership(group: group, user: manager, role: "manager")
+    create_membership(group: group, user: member, role: "member")
+    path = "/api/v1/groups/#{group.id}/memberships/lookup_emails"
+    query = { user_ids: [member.id.to_s, outsider.id.to_s], usernames: [owner.name, member.name, outsider.name] }
+
+    post path, params: query, as: :json
+    assert_response :unauthorized
+
+    post path, params: query, headers: auth_headers(member), as: :json
+    assert_response :forbidden
+
+    post path, params: query, headers: auth_headers(manager), as: :json
+    assert_response :ok
+    assert_equal [owner, member].sort_by { |u| u.id.to_s }.map { |u| { "id" => u.id.to_s, "username" => u.name, "email" => u.email } },
+      json_response.fetch("data").sort_by { |row| row.fetch("id") }
+    assert_includes response.headers["Cache-Control"], "no-store"
+
+    post path, params: { user_ids: member.id.to_s }, headers: auth_headers(manager), as: :json
+    assert_response :unprocessable_entity
+  end
+
   test "create is admin-only direct-add, not self-join" do
     owner = create_user
     outsider = create_user
@@ -160,7 +252,7 @@ class Api::V1::MembershipsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "manager", membership.role, "toggling a preference must not touch the role"
   end
 
-  test "an owner can mute an admin's notifications for them" do
+  test "an owner cannot change another admin's notification preference" do
     owner = create_user
     manager = create_user
     group = create_group(owner: owner)
@@ -170,8 +262,8 @@ class Api::V1::MembershipsControllerTest < ActionDispatch::IntegrationTest
     patch "/api/v1/groups/#{group.id}/memberships/#{membership.id}",
       params: { membership: { admin_notification: false } }, headers: auth_headers(owner)
 
-    assert_response :success
-    assert_not membership.reload.admin_notification
+    assert_response :forbidden
+    assert membership.reload.admin_notification, "the preference belongs to the manager"
   end
 
   test "a member cannot set admin_notification on someone else's membership" do
@@ -203,7 +295,7 @@ class Api::V1::MembershipsControllerTest < ActionDispatch::IntegrationTest
     assert_response :forbidden
   end
 
-  test "role and admin_notification can be set in one request" do
+  test "a role change carrying someone else's notification preference is refused whole" do
     owner = create_user
     member = create_user
     group = create_group(owner: owner)
@@ -213,10 +305,10 @@ class Api::V1::MembershipsControllerTest < ActionDispatch::IntegrationTest
     patch "/api/v1/groups/#{group.id}/memberships/#{membership.id}",
       params: { membership: { role: "member", admin_notification: false } }, headers: auth_headers(owner)
 
-    assert_response :success
+    assert_response :forbidden
     membership.reload
-    assert_equal "member", membership.role
-    assert_not membership.admin_notification
+    assert_equal "manager", membership.role
+    assert membership.admin_notification
   end
 
   test "an update naming no attribute is a 422, not a silent success" do

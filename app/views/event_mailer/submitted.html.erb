@@ -24,9 +24,13 @@
   </tr>
 </table>
 
+<% if @event.status == "pending" %>
+<%= cta_button "Review it", "#{MailerHelper::WEB_URL}/my-events/pending-requests?group=#{@group.name}" %>
+<% else %>
 <%= cta_button "View event", "#{MailerHelper::WEB_URL}/event/detail/#{@event.id}" %>
+<% end %>
 
 <p style="margin: 0; color: #6b7280; font-size: 13px;">
-  You're receiving this as an admin of <%= @group.display_name %>. Turn these off from the
-  group's member list.
+  You're receiving this as an admin of <%= @group.display_name %>. Turn these emails off on
+  your own row in the group's member list.
 </p>

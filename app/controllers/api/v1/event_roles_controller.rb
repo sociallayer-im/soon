@@ -1,5 +1,9 @@
 class Api::V1::EventRolesController < Api::BaseController
   before_action :set_event
+  before_action :authorize_event_manager!, except: :index
+
+  oauth_scope "events:read",  only: %i[index]
+  oauth_scope "events:write", only: %i[create update destroy]
 
   # GET /api/v1/events/:event_id/event_roles
   def index
@@ -9,8 +13,6 @@ class Api::V1::EventRolesController < Api::BaseController
 
   # POST /api/v1/events/:event_id/event_roles
   def create
-    authorize_event_manager!
-    return if performed?
     return render_error("item_type must be User or Group") unless valid_item_type?
 
     role = @event.event_roles.new(event_role_params)
@@ -22,8 +24,6 @@ class Api::V1::EventRolesController < Api::BaseController
 
   # PATCH /api/v1/events/:event_id/event_roles/:id
   def update
-    authorize_event_manager!
-    return if performed?
     return render_error("item_type must be User or Group") unless valid_item_type?
 
     role = @event.event_roles.find(params[:id])
@@ -31,32 +31,28 @@ class Api::V1::EventRolesController < Api::BaseController
     render json: EventRoleBlueprint.render(role)
   rescue ActiveRecord::RecordInvalid => e
     render_error(e.record.errors.full_messages.join(", "))
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
   # DELETE /api/v1/events/:event_id/event_roles/:id
   def destroy
-    authorize_event_manager!
-    return if performed?
-
     role = @event.event_roles.find(params[:id])
     change_roles { role.destroy! }
     head :no_content
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
   private
 
   def set_event
     @event = Event.find(params[:event_id])
-  rescue ActiveRecord::RecordNotFound
-    render_not_found
   end
 
+  # Same rule as editing the event itself (EventPolicy#update?). This used to
+  # accept ANY event role held by the caller, including "judge", which
+  # EventPolicy::EDITOR_ROLES deliberately leaves out — so a hackathon judge
+  # could promote themselves to co_host and then edit the event. A speaker
+  # may edit the event but not its roles, for the same reason (manage_roles?).
   def authorize_event_manager!
-    authorize @event, :update?
+    authorize @event, :manage_roles?
   end
 
   def change_roles

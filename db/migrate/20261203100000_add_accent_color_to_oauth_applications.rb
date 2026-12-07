@@ -1,4 +1,6 @@
 class AddAccentColorToOauthApplications < ActiveRecord::Migration[8.1]
+  # Added by Surf (soon-surf-integration), which shares this database; kept
+  # here so Sola's schema matches it. A no-op where Surf already applied it.
   # The one OAuth client whose sign-in page has its own look today: WiConnect's
   # Wi-Fi login (706 and muShenzhen). Its venue portal is #4f2fcc.
   WICONNECT_CLIENT_ID = "sola_10040fb62794e6a699b9c007e2ff2f27".freeze

@@ -16,7 +16,7 @@ class UserMergerTeamTest < ActiveSupport::TestCase
     only_from = create_team(group: @group, users: [ @from ])
     shared    = create_team(group: @group, users: [ @from, @into ])
 
-    UserMerger.call(from: @from, into: @into)
+    @into.merge_account(@from, name: :self, email: :self)
 
     assert_equal [ only_from.id, shared.id ].sort, @into.reload.teams.pluck(:id).sort
     assert_equal 1, TeamMembership.where(team: shared).count
@@ -29,7 +29,7 @@ class UserMergerTeamTest < ActiveSupport::TestCase
   test "the surviving account keeps its teams even in the group both were in" do
     team = create_team(group: @group, users: [ @from ])
 
-    UserMerger.call(from: @from, into: @into)
+    @into.merge_account(@from, name: :self, email: :self)
 
     assert_includes @into.reload.teams.pluck(:id), team.id
     assert_equal 1, team.reload.members_count
@@ -42,7 +42,7 @@ class UserMergerTeamTest < ActiveSupport::TestCase
     other = create_topic(category: category, user: @into)
     other.update_columns(flagged_at: Time.current, flagged_by_id: @from.id)
 
-    UserMerger.call(from: @from, into: @into)
+    @into.merge_account(@from, name: :self, email: :self)
 
     assert_equal @into.id, topic.reload.user_id
     assert_equal @into.id, reply.reload.user_id
@@ -62,7 +62,7 @@ class UserMergerTeamTest < ActiveSupport::TestCase
     solo = create_user
     transferred = create_follow(user: solo, target: @from)
 
-    UserMerger.call(from: @from, into: @into)
+    @into.merge_account(@from, name: :self, email: :self)
 
     assert_equal @into.id, kept.reload.user_id
     assert_equal 1, Follow.where(user: @into, target: group).count
@@ -77,7 +77,7 @@ class UserMergerTeamTest < ActiveSupport::TestCase
     create_topic(category: category, user: @from)
     create_team(group: @group, users: [ @from ])
 
-    assert_nothing_raised { UserMerger.call(from: @from, into: @into) }
-    assert_not User.exists?(@from.id)
+    assert_nothing_raised { @into.merge_account(@from, name: :self, email: :self) }
+    assert @from.reload.deprecated?
   end
 end

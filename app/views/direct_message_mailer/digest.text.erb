@@ -1,0 +1,6 @@
+你有 <%= @count %> 条未读私信<% if @senders.any? %>，来自 <%= @senders.join("、") %><% end %>。
+You have <%= @count %> unread direct message<%= 's' if @count != 1 %><% if @senders.any? %> from <%= @senders.join(", ") %><% end %>.
+
+<%= @messages_url %>
+
+不想收到这类邮件？/ Turn these emails off: <%= @settings_url %>

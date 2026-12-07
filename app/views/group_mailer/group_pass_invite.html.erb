@@ -1,0 +1,11 @@
+<h1>Your passes for <%= @group.display_name %></h1>
+<ul>
+  <% @passes.each do |pass| %>
+    <li><%= pass.title %></li>
+  <% end %>
+</ul>
+<% if @message.present? %>
+  <p><%= @message %></p>
+<% end %>
+<p>To use your passes, sign in or create an account and verify the email address that received this invitation. Your passes will be ready automatically.</p>
+<%= cta_button "Open #{@group.display_name}", @group_url %>

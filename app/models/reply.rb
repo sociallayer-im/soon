@@ -27,17 +27,7 @@ class Reply < ApplicationRecord
 
   after_commit :refresh_topic!, on: %i[create destroy]
 
-  scope :alive, -> { not_flagged }
   scope :chronological, -> { order(created_at: :asc, id: :asc) }
-
-  # What `user` may see. Soft-deleted rows are already gone via the
-  # default_scope, so this only has to answer for flagging.
-  def self.visible_to(user, manager: false)
-    return all if manager
-    return not_flagged if user.nil?
-
-    not_flagged.or(where(user_id: user.id))
-  end
 
   def after_flag_change! = refresh_topic!
 

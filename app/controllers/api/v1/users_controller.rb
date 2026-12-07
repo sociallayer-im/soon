@@ -1,4 +1,5 @@
 class Api::V1::UsersController < Api::BaseController
+  include DataWhitelist
   # Profile pages are public — auth is optional and only unlocks private fields.
   skip_before_action :authenticate!, only: %i[show groups suggestions]
   before_action :authenticate_optional!, only: %i[show suggestions]
@@ -61,17 +62,18 @@ class Api::V1::UsersController < Api::BaseController
 
   # GET /api/v1/users/by_email?email= — platform-admin-only. Email is the login
   # identity and is never exposed on a public profile, so an open lookup would
-  # be an account-enumeration oracle; restricting it to admins (who already
-  # hold `merge`) keeps it an operator tool. Returns the public profile shape —
+  # be an account-enumeration oracle; restricting it to platform admins keeps
+  # it an operator tool. Returns the public profile shape —
   # the caller supplied the email, so echoing it back adds nothing.
   def by_email
-    return render_error("forbidden", status: :forbidden) unless current_user.platform_admin?
+    return render_error("Forbidden", status: :forbidden) unless current_user.platform_admin?
 
     email = User.normalize_value_for(:email, params[:email].to_s)
     return render_error("email is required") if email.blank?
 
     user = User.find_by(email: email)
-    return render_error("User not found", status: :not_found) unless user
+    response.headers["Cache-Control"] = "private, no-store"
+    return render json: "null" unless user
 
     render json: UserBlueprint.render(user, view: :profile)
   end
@@ -123,31 +125,22 @@ class Api::V1::UsersController < Api::BaseController
     end
   end
 
-  # POST /api/v1/users/merge {from_id, into_id} — platform-admin-only. Moves
-  # every piece of data `from_id` owns onto `into_id` (memberships, events,
-  # badges, comments, ...; deduping anywhere a unique index would otherwise
-  # collide) and destroys `from_id`. Irreversible. Does NOT carry login
-  # identity (email/phone/eth/sol/wechat) — that is a narrower, separate
-  # operation (AuthController#merge_wechat_account!).
-  def merge
-    return render_error("forbidden", status: :forbidden) unless current_user.platform_admin?
-
-    from = User.resolve!(params[:from_id])
-    into = User.resolve!(params[:into_id])
-
-    begin
-      UserMerger.call(from: from, into: into)
-    rescue ArgumentError, ActiveRecord::RecordInvalid => e
-      return render_error(e.message)
-    end
-
-    render json: UserBlueprint.render(into, view: :self)
-  end
-
   private
 
+  USER_DATA_KEYS = [
+    :city, :cover_image_url, :introduction, :share_activity, :visibility, :locale, :onboarded,
+    { interests: [], frequent_space_ids: [], notification_preferences: {},
+      public_links: [ :kind, :label, :url ], contact: [ :wechat ] }
+  ].freeze
+
   # email is intentionally excluded — it's the login identity, not updatable here.
+  # data is a closed key list, merged onto the stored hash so one field does
+  # not wipe the rest.
   def user_params
-    params.require(:user).permit(:name, :nickname, :bio, :image_url, data: [:city, :cover_image_url], social_links: [:website, :twitter, :github, :telegram, :discord, :ens, :lens, :nostr])
+    permitted = params.require(:user).permit(:name, :nickname, :bio, :image_url, :dm_policy, :dm_email,
+      data: USER_DATA_KEYS, social_links: [:website, :twitter, :github, :telegram, :discord, :ens, :lens, :nostr])
+    raw = params[:user][:data] if params[:user].respond_to?(:[])
+    permitted[:data] = merge_whitelisted_data(current_user, raw, USER_DATA_KEYS) if raw.present?
+    permitted
   end
 end

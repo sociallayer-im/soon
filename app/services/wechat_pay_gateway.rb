@@ -70,7 +70,7 @@ class WechatPayGateway
       notify_url: notify_url(setting),
       amount: { total: ticket_item.amount.to_i, currency: (ticket_item.currency || setting.currency).upcase },
       payer: { openid: payer_openid },
-      time_expire: rfc3339(ticket_item.participant&.payment_due_at || ORDER_TTL.from_now)
+      time_expire: rfc3339(ORDER_TTL.from_now)
     }
 
     request(:post, "/v3/pay/transactions/jsapi", setting: setting, body: body).fetch("prepay_id")
@@ -113,7 +113,7 @@ class WechatPayGateway
   rescue Error => e
     # No order was ever placed, so nothing was paid. Anything else (network,
     # 5xx, auth) is an absence of information rather than an answer.
-    return { "trade_state" => "NOTPAY", "out_trade_no" => out_trade_no } if ORDER_MISSING_CODES.include?(e.code)
+    return { "trade_state" => "NOTPAY", "out_trade_no" => out_trade_no, "order_missing" => true } if ORDER_MISSING_CODES.include?(e.code)
 
     Rails.logger.warn("[wechat_pay] query_order #{out_trade_no} failed: #{e.message}")
     nil
@@ -144,8 +144,17 @@ class WechatPayGateway
   def self.create_refund(setting, ticket_item, refund)
     reject_partner_mode!(setting)
 
+    # WeChat takes either reference. Its own transaction_id when we hold it;
+    # otherwise our order number, which every order has. Orders settled by
+    # verify_payment before it kept the transaction_id have a blank txhash —
+    # without this fallback they could never be refunded.
+    payment_ref = if ticket_item.txhash.present?
+      { transaction_id: ticket_item.txhash }
+    else
+      { out_trade_no: ticket_item.id }
+    end
     body = {
-      transaction_id: ticket_item.txhash,
+      **payment_ref,
       out_refund_no: refund.id,
       notify_url: notify_url(setting),
       amount: {
@@ -157,6 +166,15 @@ class WechatPayGateway
     body[:reason] = refund.reason if refund.reason.present?
 
     request(:post, "/v3/refund/domestic/refunds", setting: setting, body: body)
+  end
+
+  def self.query_refund(setting, refund_id)
+    reject_partner_mode!(setting)
+    request(:get, "/v3/refund/domestic/refunds/#{refund_id}", setting: setting)
+  rescue Error => e
+    return { "missing" => true } if e.status == 404 && e.code == "RESOURCE_NOT_EXISTS"
+
+    raise
   end
 
   # ---- callbacks ----

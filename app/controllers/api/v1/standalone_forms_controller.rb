@@ -107,7 +107,6 @@ class Api::V1::StandaloneFormsController < Api::BaseController
     head :no_content
   end
 
-  # GET /api/v1/forms/:slug/submissions — everything people answered. Author only.
   # GET /api/v1/forms/:slug/submissions
   #
   # The author always; everyone else only when the form is published AND its

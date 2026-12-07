@@ -13,11 +13,26 @@ class UserBlueprint < Blueprinter::Base
     user.follows.where(status: "active", target_type: "User").count
   end
 
+  # A search result row: who it is and their bio's first line.
+  view :card do
+    fields :bio
+  end
+
   # Public profile page: bio and public identifiers (wallet, social links).
   view :profile do
     fields :bio, :eth, :social_links
     field(:cover_image_url) { |user| user.data.to_h["cover_image_url"] }
     field(:city) { |user| user.data.to_h["city"] }
+    field(:interests) { |user| user.data.to_h["interests"] }
+    field(:introduction) { |user| user.data.to_h["introduction"] }
+    field(:public_links) { |user| user.data.to_h["public_links"] }
+    field(:frequent_space_ids) { |user| user.data.to_h["frequent_space_ids"] }
+    field(:share_activity) { |user| ActiveModel::Type::Boolean.new.cast(user.data.to_h["share_activity"]) }
+    field(:visibility) { |user| user.data.to_h["visibility"] }
+  end
+
+  view :roster_contact do
+    field :email
   end
 
   # Private fields, only rendered for the user viewing their own record.
@@ -29,6 +44,20 @@ class UserBlueprint < Blueprinter::Base
     # else identifying it, so the settings screen needs it, and no other view
     # may.
     fields :email, :phone, :permissions, :admin
+    # Direct-message settings (design/DIRECT_MESSAGES.md).
+    fields :dm_policy, :dm_email
+    field :locale do |user|
+      user.data["locale"]
+    end
+    field :notification_preferences do |user|
+      user.data["notification_preferences"]
+    end
+    field :onboarded do |user|
+      ActiveModel::Type::Boolean.new.cast(user.data["onboarded"])
+    end
+    field :contact do |user|
+      { "wechat" => user.data.dig("contact", "wechat") }
+    end
 
     # Whether this account signed in through WeChat, WITHOUT exposing the
     # openid/unionid themselves — those are credentials for the trusted_signin
@@ -36,7 +65,7 @@ class UserBlueprint < Blueprinter::Base
     # because binding a phone is required for WeChat accounts and only those:
     # a CN WeChat user certainly has a mobile number, an SG email user need not.
     field :wechat do |user|
-      user.wechat_openid.present? || user.wechat_unionid.present?
+      user.wechat_openid.present? || user.wechat_unionid.present? || user.wechat_mini_openid.present? || user.wechat_web_openid.present?
     end
   end
 

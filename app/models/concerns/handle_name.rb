@@ -50,11 +50,27 @@ module HandleName
     validates :name,
       format: { with: FORMAT, message: FORMAT_MESSAGE },
       allow_blank: true,
-      if: :will_save_change_to_name?
-    validate :name_not_reserved, if: :will_save_change_to_name?
+      if: :choosing_handle?
+    validate :name_not_reserved, if: :choosing_handle?
     validate :name_not_taken_across_handles, if: :will_save_change_to_name?
 
     after_save :sync_handle_domain!, if: :saved_change_to_name?
+    after_save { @adopting_handle = false }
+  end
+
+  # Takes over a handle someone already holds — today only UserMerger, moving
+  # the absorbed account's handle onto the survivor — rather than choosing a
+  # new one. The same reasoning as the guard above: the rule applies to a name
+  # being chosen, so a handle that predates it stays usable by its owner
+  # through a merge. Only the shape and reserved-word checks are skipped; the
+  # handle still has to be free (the caller releases it first).
+  def adopt_handle(handle)
+    self.name = handle
+    @adopting_handle = true
+  end
+
+  private def choosing_handle?
+    will_save_change_to_name? && !@adopting_handle
   end
 
   private def name_not_reserved
@@ -83,9 +99,9 @@ module HandleName
   # Kept in step with the name inside the same transaction as the save, so a
   # registry row can never outlive the name it records.
   #
-  # An item can arrive here holding more than one row: UserMerger repoints the
-  # absorbed account's row at the survivor (user_merger.rb), so a merge of two
-  # named accounts leaves two. Whichever is kept, the others are deleted —
+  # An item can arrive here holding more than one row (older merges repointed
+  # the absorbed account's row at the survivor). Whichever is kept, the others
+  # are deleted —
   # picking `.first` and leaving the rest would mean a stale row still holding
   # a handle nobody is called, blocking it for everyone, and which row that was
   # would depend on insertion order.

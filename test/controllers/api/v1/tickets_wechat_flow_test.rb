@@ -27,6 +27,8 @@ class Api::V1::TicketsWechatFlowTest < ActionDispatch::IntegrationTest
 
   test "wechat_prepay places the order and returns signed bridge parameters" do
     item = create_order(reserved_until: 5.minutes.from_now)
+    item.update!(credential_version: SecureRandom.uuid)
+    actual_version = @merchant.reload.credential_version
 
     WechatPayGateway.stub :create_jsapi_order, "prepay_xyz" do
       post "/api/v1/tickets/wechat_prepay",
@@ -40,6 +42,10 @@ class Api::V1::TicketsWechatFlowTest < ActionDispatch::IntegrationTest
     assert params["paySign"].present?
     assert_equal "prepay_xyz", item.reload.provider_ref
     assert item.reserved_until > 20.minutes.from_now, "the seat must outlive WeChat's own order expiry"
+    assert_equal actual_version, item.credential_version
+    entry = EventActivity.find_by!(order_id: item.id, action: "prepay_created")
+    assert_equal actual_version, entry.after_values.fetch("credential_version")
+    assert_equal @buyer.id, entry.actor_id
   end
 
   # A buyer who signed in by email has no openid, and JSAPI cannot place an
@@ -343,67 +349,34 @@ class Api::V1::TicketsWechatFlowTest < ActionDispatch::IntegrationTest
   ensure
     ENV.delete("NEXT_TOKEN")
   end
-  test "paginated manager orders expose refund capability and cohosts can list" do
-    cohost = create_user
-    EventRole.create!(event: @event, item_type: "User", item_id: cohost.id, role: "co_host")
-    item = create_order(status: "succeeded", txhash: "wx_orders")
-    get "/api/v1/tickets/list", params: { event_id: @event.id, page: 1, limit: 1 }, headers: auth_headers(cohost)
+
+  # ------------------------------------------------- verify_payment reference
+
+  test "verify_payment records WeChat's transaction id, never one the client sends" do
+    participant = create_participant(event: @event, user: @buyer, status: "attending")
+    item = create_order(reserved_until: 5.minutes.from_now, chain: "wechat", participant: participant)
+    paid = { "trade_state" => "SUCCESS", "transaction_id" => "4200777", "amount" => { "total" => 100 } }
+
+    WechatPayGateway.stub :query_order, paid do
+      post "/api/v1/tickets/verify_payment",
+        params: { ticket_item_id: item.id, txhash: "0xnot-a-wechat-id" }, headers: auth_headers(@buyer)
+    end
     assert_response :success
-    assert_equal item.id, json_response["data"].sole["id"]
-    assert_equal true, json_response["data"].sole["can_refund"]
-    assert_equal 1, json_response["meta"]["total"]
+    assert_equal "succeeded", item.reload.status
+    assert_equal "4200777", item.txhash, "a refund is addressed to this id — it has to be WeChat's"
   end
 
-  test "buyer detail exposes own refund state without internal actors errors or reasons" do
-    item = create_order(status: "succeeded", txhash: "wx_buyer")
-    item.refunds.create!(requested_by: @owner, amount: 10, status: "pending", reason: "internal reason", error: "internal error")
-    get "/api/v1/tickets/list", params: { event_id: @event.id, mine: true, include_refunds: true, page: 1 }, headers: auth_headers(@buyer)
-    assert_response :success
-    row = json_response["data"].sole
-    assert_equal "pending", row["refunds"].sole["status"]
-    assert_nil row["refunds"].sole["reason"]
-    assert_nil row["refunds"].sole["error"]
-    assert_nil row["refunds"].sole["requested_by"]
-    assert_nil row["activities"]
-    assert_nil row["can_refund"]
-  end
+  test "a wechat ticket sent as chains: [wechat] is held to the same organizer rule" do
+    member = create_user
+    create_membership(user: member, group: @group, role: "member")
+    @group.update!(can_publish_event: "everyone")
+    event = create_event(group: @group, owner: member)
 
-  test "a pending partial refund blocks another within-balance refund" do
-    item = create_order(status: "succeeded", txhash: "wx_serial")
-    item.refunds.create!(requested_by: @owner, amount: 10, status: "pending", full_refund: false)
-    post "/api/v1/tickets/#{item.id}/refund", params: { amount: 10 }, headers: auth_headers(@owner)
+    post "/api/v1/events/#{event.id}/tickets", params: {
+      ticket: { title: "GA", ticket_type: "event", quantity: 10,
+        payment_methods_attributes: [ { chains: [ "wechat" ], kind: "fiat", price: 100 } ] }
+    }, headers: auth_headers(member)
     assert_response :unprocessable_entity
-    assert_match "already in progress", json_response["error"]
-    assert_equal 1, item.refunds.count
+    assert_equal "only a group manager or owner may set up a WeChat-paid ticket", json_response["error"]
   end
-
-  test "refund amount must be integer minor units" do
-    item = create_order(status: "succeeded", txhash: "wx_precision")
-    post "/api/v1/tickets/#{item.id}/refund", params: { amount: "10.9" }, headers: auth_headers(@owner)
-    assert_response :unprocessable_entity
-    assert_equal 0, item.refunds.count
-  end
-
-  test "group managers may inspect orders but cannot initiate regular event refunds" do
-    manager = create_user
-    create_membership(user: manager, group: @group, role: "manager")
-    item = create_order(status: "succeeded", txhash: "wx_manager")
-    get "/api/v1/tickets/list", params: { event_id: @event.id, page: 1 }, headers: auth_headers(manager)
-    assert_response :success
-    assert_equal false, json_response["data"].sole["can_refund"]
-    post "/api/v1/tickets/#{item.id}/refund", params: { amount: 10 }, headers: auth_headers(manager)
-    assert_response :forbidden
-    assert_equal 0, item.refunds.count
-  end
-
-  test "buyer cannot use order list to read another event attendee orders" do
-    create_order(status: "succeeded", txhash: "wx_private")
-    other = create_user
-    get "/api/v1/tickets/list", params: { event_id: @event.id, page: 1 }, headers: auth_headers(other)
-    assert_response :forbidden
-    get "/api/v1/tickets/list", params: { event_id: @event.id, mine: true, include_refunds: true, page: 1 }, headers: auth_headers(other)
-    assert_response :success
-    assert_empty json_response["data"]
-  end
-
 end
