@@ -212,6 +212,7 @@ Rails.application.routes.draw do
         resources :activities, only: :index, controller: :event_activities
         collection do
           get :pending_approval
+          get :days
         end
         member do
           post :approve
