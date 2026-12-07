@@ -21,7 +21,9 @@ class EmailNotificationsTest < ActionDispatch::IntegrationTest
     end
     mail = ActionMailer::Base.deliveries.last
     assert_equal [user.email], mail.to
-    assert_equal "Your Surf sign-in code", mail.subject
+    # The code leads the subject, so it can be read off the notification.
+    code = AuthCode.where(recipient: user.email).order(:created_at).last.code
+    assert_equal "#{code} · Your Surf sign-in code", mail.subject
   end
 
   test "request_code for an unknown email sends a code too — first login is signup" do
