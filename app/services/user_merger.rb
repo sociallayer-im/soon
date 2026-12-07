@@ -5,9 +5,9 @@
 # is no API for it; run it from a console or runner as
 # `into.merge_account(from, ...)` (User).
 #
-# Choices. Where both accounts hold a value that only one account may keep,
-# the caller says which one survives, and nothing is touched until every such
-# choice is made:
+# Choices. Where only one account has a value, that value is kept, whatever
+# was passed. Where both have one and the two differ, the caller has to say
+# which survives, and nothing is touched until every such choice is made:
 #   name                          :into | :from | a new handle
 #   email, phone, eth, sol,       :into | :from
 #   telegram, wechat
@@ -17,9 +17,12 @@
 # for an app the kept side has no identity for still comes across).
 # Surf/soda sign-ins (soda_identities) all come across: an account may hold
 # any number of them.
-# Where only one account has a value, it is kept without asking. The values
-# not kept are gone — they are cleared from `from` too, and no other account
-# may hold them.
+# A new handle is the one choice that applies even when only one account has
+# a name; it has to meet the handle rule like any name being chosen. A handle
+# taken over from either account is kept as it is, even one that predates
+# the rule. The values not kept are gone — they are cleared from `from` too,
+# and no other account may hold them. An unknown choice key raises, as does
+# merging into a deactivated account.
 #
 # Profile: `into` wins; whatever it lacks (nickname, avatar, bio, ref_id, a
 # social link, a `data` key) is filled in from `from`.
@@ -43,6 +46,7 @@ class UserMerger
     wechat: %i[wechat_openid wechat_unionid wechat_mini_openid wechat_web_openid]
   }.freeze
   IDENTITY_COLUMNS = IDENTITIES.values.flatten.freeze
+  CHOICES = [ :name, *IDENTITIES.keys ].freeze
 
   # Filled in from `from` when `into` has none.
   PROFILE_COLUMNS = %i[nickname image_url bio ref_id].freeze
@@ -65,6 +69,13 @@ class UserMerger
 
   def call
     raise ArgumentError, "cannot merge a user into itself" if @from.id == @into.id
+    # The survivor has to be an account someone can sign in to: merging into
+    # a deactivated one (most likely the two arguments swapped, with `into`
+    # an account already merged away) would leave both accounts dead.
+    raise ArgumentError, "cannot merge into a deactivated account" if @into.deprecated?
+
+    unknown = @choices.keys - CHOICES
+    raise ArgumentError, "unknown choice #{unknown.join(', ')}; expected #{CHOICES.join(', ')}" if unknown.any?
 
     @missing = []
     identities = resolve_identities
@@ -87,35 +98,44 @@ class UserMerger
   # --- choices ---------------------------------------------------------------
 
   # => { email: :into | :from | nil, ... } (nil: neither account has one).
-  # A missing choice is noted in @missing; an unknown one raises at once.
+  # A missing choice is noted in @missing; an invalid one raises at once.
   def resolve_identities
     IDENTITIES.to_h do |key, columns|
-      from_has = columns.any? { |c| @from[c].present? } || (key == :wechat && @from.wechat_miniprogram_identities.exists?)
-      into_has = columns.any? { |c| @into[c].present? } || (key == :wechat && @into.wechat_miniprogram_identities.exists?)
-      choice = @choices[key]&.to_sym
-      if choice && !%i[into from].include?(choice)
-        raise ArgumentError, "#{key}: choose :into or :from, not #{choice.inspect}"
+      values = lambda do |user|
+        mini = key == :wechat ? user.wechat_miniprogram_identities.order(:appid).pluck(:openid) : []
+        columns.map { |c| user[c].presence } + mini
       end
-
-      pick =
-        if from_has && into_has then choice || (@missing << key && nil)
-        elsif from_has then :from
-        elsif into_has then :into
-        end
-      [ key, pick ]
+      [ key, pick(key, values.(@from), values.(@into)) ]
     end
   end
 
-  # => the surviving handle, or nil when neither account has one.
+  # => the surviving handle, or nil when neither account has one. Sets
+  # @new_handle when it is a new one rather than either account's own.
   def resolve_name
     choice = @choices[:name]
-    case choice
-    when nil
-      @missing << :name if @from.name.present? && @into.name.present?
-      @into.name.presence || @from.name.presence
-    when :into, "into" then @into.name
-    when :from, "from" then @from.name
-    else choice.to_s
+    if choice.is_a?(String) && !%w[into from].include?(choice)
+      raise ArgumentError, "name: a new handle cannot be blank" if choice.blank?
+
+      @new_handle = true
+      return choice
+    end
+
+    pick(:name, [ @from.name.presence ], [ @into.name.presence ]) == :from ? @from.name : @into.name
+  end
+
+  # Which account's value survives: whichever has one when only one does, the
+  # caller's choice when both do and they differ.
+  def pick(key, from_values, into_values)
+    choice = @choices[key]&.to_s&.to_sym
+    if choice && !%i[into from].include?(choice)
+      raise ArgumentError, "#{key}: choose :into or :from, not #{choice.inspect}"
+    end
+
+    from_has = from_values.any?
+    into_has = into_values.any?
+    if from_has && into_has && from_values != into_values then choice || (@missing << key && nil)
+    elsif into_has then :into
+    elsif from_has then :from
     end
   end
 
@@ -144,7 +164,11 @@ class UserMerger
       next unless pick == :from
       IDENTITIES.fetch(key).each { |column| @into[column] = taken[column] }
     end
-    @into.name = name if name != @into.name
+    if name != @into.name
+      # A new handle is being chosen and meets the handle rule; one of the two
+      # accounts' own is taken over as it is (HandleName#adopt_handle).
+      @new_handle ? @into.name = name : @into.adopt_handle(name)
+    end
 
     PROFILE_COLUMNS.each { |c| @into[c] = @from[c] if @into[c].blank? && @from[c].present? }
     @into.social_links = fill(@into.social_links, @from.social_links)

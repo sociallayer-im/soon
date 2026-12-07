@@ -98,8 +98,10 @@ class User < ApplicationRecord
   # and being able to remove a popup city is not the same as wanting mail about
   # every group that signs up. Blank addresses are dropped here rather than at
   # each call site — a wallet- or WeChat-first admin has no email to write to.
+  # A deactivated admin keeps the flag (#deprecate! only clears profile) but
+  # is not written to.
   def self.admin_emails
-    where(admin: true).where.not(email: [ nil, "" ]).distinct.pluck(:email)
+    where(admin: true, active: true).where.not(email: [ nil, "" ]).distinct.pluck(:email)
   end
 
   private def has_login_identity
@@ -161,10 +163,10 @@ class User < ApplicationRecord
   # orders, memberships (and so groups), badges, posts, messages and the rest
   # all move here; see UserMerger for exactly what moves and what does not.
   #
-  # Where both accounts have a value only one may keep, say which with :self
-  # (this account's) or :other — nothing changes until every such choice is
-  # made, and a missing one raises UserMerger::ChoiceRequired naming both
-  # values:
+  # Where both accounts have a value only one may keep and the two differ,
+  # say which with :self (this account's) or :other. That choice is required:
+  # nothing changes until every one is made, and a missing one raises
+  # UserMerger::ChoiceRequired naming both values:
   #
   #   keeper.merge_account(dupe, name: :other, email: :self, phone: :other)
   #   keeper.merge_account(dupe, name: "new-handle", wechat: :other)
@@ -173,15 +175,18 @@ class User < ApplicationRecord
   #   email:, phone:, eth:, sol:,    :self | :other
   #   telegram:, wechat:             (wechat = all four WeChat ids together)
   #
-  # Where only one account has a value it is kept without asking. Profile
-  # fields this account lacks (nickname, avatar, bio, social links, profile
-  # data) are filled in from `other`.
+  # Where only one account has a value it is kept, whatever was passed. An
+  # unknown choice raises, and so does merging into a deactivated account.
+  # Profile fields this account lacks (nickname, avatar, bio, social links,
+  # profile data) are filled in from `other`.
   def merge_account(other, **choices)
-    sides = { self: :into, other: :from }
+    sides = { "self" => :into, "other" => :from }
     mapped = choices.to_h do |key, value|
-      side = sides[value.to_s.to_sym] if value.is_a?(Symbol) || %w[self other].include?(value)
-      raise ArgumentError, "#{key}: choose :self or :other" if key != :name && side.nil?
-      [ key, side || value ]
+      side = sides[value.to_s] if value.is_a?(Symbol) || (value.is_a?(String) && key != :name)
+      next [ key, side ] if side
+      next [ key, value ] if key == :name && value.is_a?(String)
+
+      raise ArgumentError, "#{key}: choose :self or :other#{' or give a new handle' if key == :name}"
     end
     UserMerger.call(from: other, into: self, **mapped)
   end

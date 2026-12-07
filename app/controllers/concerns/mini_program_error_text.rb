@@ -23,6 +23,7 @@ module MiniProgramErrorText
     "waitlisted participants must wait for an available seat" => "你在候补名单中，请等待空出名额",
     "registration is awaiting approval — payment is not available until then" => "报名审核通过后才能支付",
     "registration is no longer active" => "报名已失效，请重新报名",
+    "This account has been deactivated" => "该账号已注销",
     "refund required before cancel" => "请先提交退出与退款申请，退款成功后会自动退出活动",
     "manage confirmed tickets on the event page" => "请在活动页面管理已确认的票券",
     "participant is not pending" => "该报名已处理，请刷新列表",
