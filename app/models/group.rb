@@ -108,11 +108,13 @@ class Group < ApplicationRecord
   end
 
   # Distinct, deliverable addresses of the group's active members — the audience
-  # for a manager broadcast. Lives here so the controller (which reports how
+  # for a manager broadcast. A deactivated account (User#deprecated?) keeps its
+  # membership row but is not written to. Lives here so the controller (which reports how
   # many people the broadcast will reach) and GroupBroadcastMailJob (which
   # actually sends it) can never disagree about who that is.
   def member_emails
     memberships.where(active: true).joins(:user)
+               .where(users: { active: true })
                .where.not(users: { email: [ nil, "" ] })
                .distinct.pluck(Arel.sql("users.email"))
   end
@@ -124,6 +126,7 @@ class Group < ApplicationRecord
   def admin_notification_emails
     memberships.where(active: true, role: %w[owner manager], admin_notification: true)
                .joins(:user)
+               .where(users: { active: true })
                .where.not(users: { email: [ nil, "" ] })
                .distinct.pluck(Arel.sql("users.email"))
   end

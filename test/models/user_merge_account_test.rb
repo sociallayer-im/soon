@@ -26,7 +26,44 @@ class UserMergeAccountTest < ActiveSupport::TestCase
 
   test "an unknown choice is refused" do
     assert_raises(ArgumentError) { @keep.merge_account(@dupe, name: :self, email: :both) }
+    assert_raises(ArgumentError) { @keep.merge_account(@dupe, name: :self, email: :self, mail: :self) }
+    assert_raises(ArgumentError) { @keep.merge_account(@dupe, name: :whoever, email: :self) }
     assert User.exists?(@dupe.id)
+    assert @dupe.reload.active?
+  end
+
+  test "a deactivated account cannot be merged into" do
+    @keep.deprecate!
+    assert_raises(ArgumentError) { @keep.merge_account(@dupe, name: :self, email: :self) }
+    assert @dupe.reload.active?
+  end
+
+  test "where only one account has a value it is kept, whatever was chosen" do
+    nameless = User.create!(phone: "+8613800000004")
+    keep_name = @keep.name
+
+    @keep.merge_account(nameless, name: :other, phone: :self)
+
+    @keep.reload
+    assert_equal keep_name, @keep.name
+    assert_equal "+8613800000004", @keep.phone
+    assert_equal [ keep_name ], Domain.where(item_type: "User", item_id: @keep.id).pluck(:name)
+  end
+
+  test "a handle that predates the handle rule can be taken over" do
+    legacy = "0x#{SecureRandom.hex(20)}"
+    @dupe.update_columns(name: legacy)
+    Domain.where(item_type: "User", item_id: @dupe.id).update_all(name: legacy)
+
+    @keep.merge_account(@dupe, name: :other, email: :self)
+
+    assert_equal legacy, @keep.reload.name
+    assert_equal [ legacy ], Domain.where(item_type: "User", item_id: @keep.id).pluck(:name)
+  end
+
+  test "a new handle still has to meet the handle rule" do
+    assert_raises(ActiveRecord::RecordInvalid) { @keep.merge_account(@dupe, name: "Bad_Name", email: :self) }
+    assert @dupe.reload.active?
   end
 
   test "the other account's handle and email can be kept, and its registry row comes with the name" do

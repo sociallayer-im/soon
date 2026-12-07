@@ -51,4 +51,37 @@ class DeactivatedAccountTest < ActionDispatch::IntegrationTest
     assert_response :bad_request
     assert_equal "invalid_grant", json_response["error"]
   end
+
+  test "no login code is sent to its email or phone" do
+    @user.update!(phone: "+8613800000009")
+    @user.deprecate!
+
+    assert_no_difference -> { AuthCode.count } do
+      post "/api/v1/auth/request_code", params: { email: @user.email }
+    end
+    assert_response :forbidden
+
+    ENV["PHONE_LOGIN_ENABLED"] = "true"
+    assert_no_difference -> { AuthCode.count } do
+      post "/api/v1/auth/request_phone_code", params: { phone: "13800000009" }
+    end
+    assert_response :forbidden
+  ensure
+    ENV.delete("PHONE_LOGIN_ENABLED")
+  end
+
+  test "it is left out of group broadcasts, attendee mail and admin mail" do
+    group = create_group
+    create_membership(user: @user, group: group, role: "manager", admin_notification: true)
+    event = create_event(group: group, owner: create_user)
+    create_participant(event: event, user: @user, status: "attending")
+    @user.update!(admin: true)
+
+    @user.deprecate!
+
+    assert_not_includes group.member_emails, @user.email
+    assert_not_includes group.admin_notification_emails, @user.email
+    assert_not_includes User.admin_emails, @user.email
+    assert_no_enqueued_emails { EventAttendeeMailJob.perform_now(event_id: event.id, mailer_action: :updated) }
+  end
 end

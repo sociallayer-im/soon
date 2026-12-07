@@ -79,6 +79,8 @@ class Api::V1::AuthController < Api::BaseController
     return render_error("invalid email") unless email.match?(URI::MailTo::EMAIL_REGEXP)
 
     context = params[:context] == BIND_CONTEXT ? BIND_CONTEXT : LOGIN_CONTEXT
+    return render_deactivated if context == LOGIN_CONTEXT && User.exists?(email: email, active: false)
+
     # Only the latest code stays valid — invalidate any prior unused codes
     # so an attacker can't stack many concurrently-guessable codes.
     AuthCode.active.for_recipient(email).for_context(context).update_all(used_at: Time.current)
@@ -114,6 +116,8 @@ class Api::V1::AuthController < Api::BaseController
     return if rate_limited?(phone)
 
     context = params[:context] == BIND_PHONE_CONTEXT ? BIND_PHONE_CONTEXT : PHONE_LOGIN_CONTEXT
+    return render_deactivated if context == PHONE_LOGIN_CONTEXT && User.exists?(phone: phone, active: false)
+
     AuthCode.active.for_recipient(phone).for_context(context).update_all(used_at: Time.current)
     code = AuthCode.create!(
       recipient: phone, recipient_type: "phone", context: context,
@@ -565,12 +569,18 @@ class Api::V1::AuthController < Api::BaseController
   # Every sign-in path ends here, so this is where a deactivated account
   # (User#deprecate!, or absorbed by a merge) is turned away.
   def render_token(user, merged: false)
-    return render_error("This account has been deactivated", status: :forbidden) if user.deprecated?
+    return render_deactivated if user.deprecated?
 
     user.update(last_signin_at: Time.current)
     token = JwtService.encode({ "user_id" => user.id })
     payload = { token: token, user: { id: user.id, email: user.email, name: user.name } }
     payload[:merged] = true if merged
     render json: payload
+  end
+
+  # Also answered before a code is sent to a deactivated account's address,
+  # so nobody waits for a code (or we pay for a text) that cannot sign in.
+  def render_deactivated
+    render_error("This account has been deactivated", status: :forbidden)
   end
 end

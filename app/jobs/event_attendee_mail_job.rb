@@ -20,7 +20,10 @@ class EventAttendeeMailJob < ApplicationJob
     event = Event.find(event_id)
 
     event.participants.where(status: "attending").includes(:user).find_each do |participant|
-      email = participant.user&.email
+      # A deactivated account keeps its registration but gets no mail.
+      next unless participant.user&.active?
+
+      email = participant.user.email
       next if email.blank?
 
       EventMailer.public_send(action, event_id: event.id, recipient: email, recipient_user_id: participant.user_id).deliver_later
