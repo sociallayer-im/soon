@@ -393,6 +393,13 @@ class Api::V1::EventsController < Api::BaseController
     # the page can say so instead of offering a fresh sign-up.
     options[:current_participant] = @event.participants.where("status != ? OR cancellation_reason = ?", "cancelled", "timeout").find_by(user_id: current_user.id) if current_user
     policy = EventPolicy.new(current_user, @event)
+    # The page's edit button. Clients used to rebuild this rule from the
+    # group membership and event roles and kept drifting from it (missing
+    # group_host, email-matched roles, private tracks); this is the rule.
+    options[:can_edit] = policy.update? if current_user
+    # Narrower than can_edit: a speaker edits the event but not its tickets,
+    # coupons or roles, so the editor leaves those sections out for them.
+    options[:can_manage_tickets] = policy.manage_tickets? if current_user
     options[:activity_history_categories] = policy.activity_history_categories
     options[:group_pass_required] = policy.group_pass_required?
     options[:group_pass_allows_join] = policy.group_pass_allows_join?

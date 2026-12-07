@@ -49,9 +49,10 @@ class Api::V1::EventRolesController < Api::BaseController
   # Same rule as editing the event itself (EventPolicy#update?). This used to
   # accept ANY event role held by the caller, including "judge", which
   # EventPolicy::EDITOR_ROLES deliberately leaves out — so a hackathon judge
-  # could promote themselves to co_host and then edit the event.
+  # could promote themselves to co_host and then edit the event. A speaker
+  # may edit the event but not its roles, for the same reason (manage_roles?).
   def authorize_event_manager!
-    authorize @event, :update?
+    authorize @event, :manage_roles?
   end
 
   def change_roles
