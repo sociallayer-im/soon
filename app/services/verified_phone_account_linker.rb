@@ -7,6 +7,8 @@ class VerifiedPhoneAccountLinker
     User.transaction do
       [from, into].sort_by(&:id).each(&:lock!)
       raise Conflict, "当前账号已绑定手机号，请重新登录后重试" if from.phone.present?
+      # Folding this account into a deactivated one would deactivate it too.
+      raise Conflict, "该手机号对应的账号已注销" if into.deprecated?
       carry = {}
       %w[email wechat_openid wechat_unionid eth sol].each do |field|
         value = from[field]

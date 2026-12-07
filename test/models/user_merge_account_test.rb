@@ -37,7 +37,10 @@ class UserMergeAccountTest < ActiveSupport::TestCase
     @keep.reload
     assert_equal dupe_name, @keep.name
     assert_equal dupe_email, @keep.email
-    assert_not User.exists?(@dupe.id)
+    @dupe.reload
+    assert @dupe.deprecated?
+    assert_nil @dupe.name
+    assert_nil @dupe.email
     assert_nil User.find_by(email: keep_email)
     assert_equal [ dupe_name ], Domain.where(item_type: "User", item_id: @keep.id).pluck(:name)
   end

@@ -452,8 +452,9 @@ class Api::V1::PhoneAuthTest < ActionDispatch::IntegrationTest
     assert json_response["merged"]
     assert_equal target.id, json_response["user"]["id"]
     assert_equal target.phone, json_response["user"]["phone"]
-    assert_not User.exists?(source.id)
-    assert_equal source.email, target.reload.email
+    source_email = source.email
+    assert source.reload.deprecated?
+    assert_equal source_email, target.reload.email
     assert_equal target.id, event.reload.owner_id
     assert_equal target.id, campaign.reload.owner_id
     assert Membership.exists?(user: target, group: group, role: "owner")

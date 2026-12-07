@@ -79,7 +79,7 @@ class Api::V1::GlobalReviewRegressionsTest < ActionDispatch::IntegrationTest
     campaign = Campaign.create!(group: group, owner: owner, title: "专题", introduction: "说明", status: "published", review_status: "approved", reviewed_by_id: from.id)
     log = campaign.campaign_review_logs.create!(reviewer: from, decision: "approved")
     into.merge_account(from, name: :self, email: :self)
-    assert_not User.exists?(from.id)
+    assert from.reload.deprecated?
     assert_equal into.id, request.reload.user_id
     assert_equal into.id, request.reviewed_by_id
     assert_equal into.id, campaign.reload.reviewed_by_id

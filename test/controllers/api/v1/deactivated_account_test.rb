@@ -1,0 +1,54 @@
+require "test_helper"
+
+# A deactivated account (User#deprecate!, or the account a merge absorbed)
+# cannot sign in by any path, and the tokens it already holds stop working.
+class DeactivatedAccountTest < ActionDispatch::IntegrationTest
+  def setup
+    @user = create_user
+    @headers = auth_headers(@user)
+  end
+
+  test "an existing session token stops working" do
+    get "/api/v1/users/me", headers: @headers
+    assert_response :success
+
+    @user.deprecate!
+
+    get "/api/v1/users/me", headers: @headers
+    assert_response :unauthorized
+  end
+
+  test "signing in with the email it keeps is refused, and no new account is made" do
+    @user.deprecate!
+    AuthCode.create!(recipient: @user.email, recipient_type: "email", context: "login", code: "ABC123")
+
+    assert_no_difference -> { User.count } do
+      post "/api/v1/auth/verify_code", params: { email: @user.email, code: "ABC123" }
+    end
+    assert_response :forbidden
+  end
+
+  test "the account a merge absorbed cannot use its old token" do
+    keeper = create_user
+    keeper.merge_account(@user, name: :self, email: :self)
+
+    get "/api/v1/users/me", headers: @headers
+    assert_response :unauthorized
+  end
+
+  test "its OAuth access and refresh tokens stop working" do
+    client, secret = create_oauth_application
+    access = OauthAccessToken.issue(user: @user, application: client, scopes: %w[openid profile])
+    refresh = OauthRefreshToken.issue(user: @user, application: client, access_token: access)
+
+    @user.deprecate!
+
+    get "/api/v1/oauth/userinfo", headers: { "Authorization" => "Bearer #{access.plaintext_token}" }
+    assert_response :unauthorized
+
+    post "/api/v1/oauth/token", params: { grant_type: "refresh_token", refresh_token: refresh.plaintext_token,
+                                          client_id: client.client_id, client_secret: secret }
+    assert_response :bad_request
+    assert_equal "invalid_grant", json_response["error"]
+  end
+end
