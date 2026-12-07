@@ -18,7 +18,7 @@ class UserMergerMessagesTest < ActiveSupport::TestCase
     DirectMessaging.deliver!(sender: @dave, recipient: @from, body: "dave")
     DirectMessaging.deliver!(sender: @from, recipient: @into, body: "self")
 
-    UserMerger.call(from: @from, into: @into)
+    @into.merge_account(@from, name: :self, email: :self)
 
     with_carol = Conversation.between(@into, @carol)
     assert_equal [ "to from", "to into" ], with_carol.messages.order(:created_at).pluck(:body)

@@ -13,7 +13,7 @@ class OauthCascadeTest < ActiveSupport::TestCase
     access = OauthAccessToken.issue(user: from, application: client, scopes: %w[openid])
     OauthRefreshToken.issue(user: from, application: client, access_token: access)
 
-    assert_nothing_raised { UserMerger.call(from: from, into: into) }
+    assert_nothing_raised { into.merge_account(from, name: :self, email: :self) }
     assert_nil User.find_by(id: from.id)
     # The consent dies with the account — a merge must not hand a third party
     # access to the surviving one.
@@ -26,7 +26,7 @@ class OauthCascadeTest < ActiveSupport::TestCase
     into = create_user
     client, = create_oauth_application(owner: from)
 
-    UserMerger.call(from: from, into: into)
+    into.merge_account(from, name: :self, email: :self)
     assert_equal into.id, client.reload.owner_id
   end
 

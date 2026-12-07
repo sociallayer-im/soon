@@ -22,8 +22,7 @@ class User < ApplicationRecord
 
   # OAuth. Every one of these carries a live FK to users, so without
   # `dependent:` a UserMerger run on anyone who has ever authorized an app dies
-  # with ActiveRecord::InvalidForeignKey — the same trap that service already
-  # documents for fed_participations.
+  # with ActiveRecord::InvalidForeignKey.
   #
   # Consents and credentials are destroyed rather than repointed on purpose: a
   # merge must not hand a third party access to the surviving account. The
@@ -98,6 +97,36 @@ class User < ApplicationRecord
     return if [ email, phone, eth, sol, wechat_openid, wechat_unionid, wechat_mini_openid, wechat_web_openid ].any?(&:present?)
 
     errors.add(:base, "must have an email, eth, sol, or wechat identity")
+  end
+
+  # Folds `other` into this account and destroys `other`. Internal only (no
+  # API): run from a console or runner. Events, registrations, tickets and
+  # orders, memberships (and so groups), badges, posts, messages and the rest
+  # all move here; see UserMerger for exactly what moves and what does not.
+  #
+  # Where both accounts have a value only one may keep, say which with :self
+  # (this account's) or :other — nothing changes until every such choice is
+  # made, and a missing one raises UserMerger::ChoiceRequired naming both
+  # values:
+  #
+  #   keeper.merge_account(dupe, name: :other, email: :self, phone: :other)
+  #   keeper.merge_account(dupe, name: "new-handle", wechat: :other)
+  #
+  #   name:                          :self | :other | a new handle
+  #   email:, phone:, eth:, sol:,    :self | :other
+  #   telegram:, wechat:             (wechat = all four WeChat ids together)
+  #
+  # Where only one account has a value it is kept without asking. Profile
+  # fields this account lacks (nickname, avatar, bio, social links, profile
+  # data) are filled in from `other`.
+  def merge_account(other, **choices)
+    sides = { self: :into, other: :from }
+    mapped = choices.to_h do |key, value|
+      side = sides[value.to_s.to_sym] if value.is_a?(Symbol) || %w[self other].include?(value)
+      raise ArgumentError, "#{key}: choose :self or :other" if key != :name && side.nil?
+      [ key, side || value ]
+    end
+    UserMerger.call(from: other, into: self, **mapped)
   end
 
   # Looks a user up by primary key OR unique username — API paths accept either

@@ -121,7 +121,6 @@ Rails.application.routes.draw do
         end
       end
       resources :platform_admins, only: %i[index create destroy]
-      post "users/merge", to: "users#merge"
 
       resources :follows, only: %i[index create destroy] do
         collection do

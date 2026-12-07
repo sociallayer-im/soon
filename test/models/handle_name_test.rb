@@ -97,8 +97,8 @@ class HandleNameTest < ActiveSupport::TestCase
     assert_equal "Group", Domain.find_by(name: "bbbgroup").item_type
   end
 
-  # UserMerger repoints the absorbed account's registry row at the survivor,
-  # so a merge can leave one item holding two.
+  # Older account merges repointed the absorbed account's registry row at the
+  # survivor, so an item can hold two.
   test "a rename collapses duplicate registry rows for the same item" do
     user = create_user(name: "keepername")
     Domain.create!(item_type: "User", item_id: user.id, name: "strayname",

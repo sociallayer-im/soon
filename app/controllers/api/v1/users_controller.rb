@@ -19,8 +19,8 @@ class Api::V1::UsersController < Api::BaseController
 
   # GET /api/v1/users/by_email?email= — platform-admin-only. Email is the login
   # identity and is never exposed on a public profile, so an open lookup would
-  # be an account-enumeration oracle; restricting it to admins (who already
-  # hold `merge`) keeps it an operator tool. Returns the public profile shape —
+  # be an account-enumeration oracle; restricting it to platform admins keeps
+  # it an operator tool. Returns the public profile shape —
   # the caller supplied the email, so echoing it back adds nothing.
   def by_email
     return render_error("Forbidden", status: :forbidden) unless current_user.platform_admin?
@@ -82,27 +82,6 @@ class Api::V1::UsersController < Api::BaseController
     else
       render_error(current_user.errors.full_messages.join(", "))
     end
-  end
-
-  # POST /api/v1/users/merge {from_id, into_id} — platform-admin-only. Moves
-  # every piece of data `from_id` owns onto `into_id` (memberships, events,
-  # badges, comments, ...; deduping anywhere a unique index would otherwise
-  # collide) and destroys `from_id`. Irreversible. Does NOT carry login
-  # identity (email/phone/eth/sol/wechat) — that is a narrower, separate
-  # operation (AuthController#merge_wechat_account!).
-  def merge
-    return render_error("Forbidden", status: :forbidden) unless current_user.platform_admin?
-
-    from = User.resolve!(params[:from_id])
-    into = User.resolve!(params[:into_id])
-
-    begin
-      UserMerger.call(from: from, into: into)
-    rescue ArgumentError, ActiveRecord::RecordInvalid => e
-      return render_error(e.message)
-    end
-
-    render json: UserBlueprint.render(into, view: :self)
   end
 
   private
