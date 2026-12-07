@@ -496,6 +496,15 @@ Rails.application.routes.draw do
       end
     end
   end
+  unless ENV["SERVE_WEB_APP"] == "true"
+    # Someone opening the API host in a browser gets a short note instead of a 404.
+    root to: ->(_env) {
+      [200, {"content-type" => "text/plain; charset=utf-8", "cache-control" => "public, max-age=300"},
+       ["Surf API 服务运行中。这是后端接口地址，不提供网页。\n" \
+        "请访问 https://web.soda.fan 或在微信中打开 Surf 小程序。\n\n" \
+        "This is the Surf API. Visit https://web.soda.fan to use Surf.\n"]]
+    }
+  end
   if ENV["SERVE_WEB_APP"] == "true"
     root "web#index"
     # Static middleware handles existing files first. Missing assets and unknown
