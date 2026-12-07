@@ -58,6 +58,18 @@ class SiteSearch
       total: capped(total), upcoming: capped(upcoming), ended: capped(total.to_i - upcoming.to_i))
   end
 
+  # Events whose title matches, every occurrence kept: the group event list's
+  # search box, which shows all of a group's events, upcoming then ended.
+  def match_titles(scope)
+    scope = scope.where("events.title ILIKE ?", like)
+    whole_word? ? scope.where("events.title ~* ?", word_regex) : scope
+  end
+
+  # The event ranking above as an ORDER BY, for a relation of events.
+  def event_order
+    Arel.sql("#{EVENT_ENDED}, #{event_tier}, #{event_similarity} DESC, #{EVENT_TIME_KEY}, events.id")
+  end
+
   # --- groups -------------------------------------------------------------
 
   def groups(limit:, offset: 0)
@@ -74,22 +86,33 @@ class SiteSearch
 
   # One row per matching public event, with its rank inputs.
   def event_matches_sql(base)
-    title = "events.title"
-    base.unscope(:select, :includes, :order)
-        .where("#{title} ILIKE ?", like)
-        .then { |rel| whole_word? ? rel.where("#{title} ~* ?", word_regex) : rel }
-        .select(<<~SQL.squish)
-          events.id,
-          COALESCE(events.recurring_id, events.id) AS series,
-          (events.end_time < now()) AS ended,
-          #{tier_sql(exact: [ title ], prefix: [ title ], word: title)} AS tier,
-          word_similarity(#{quoted}, #{title}) AS sim,
-          CASE WHEN events.end_time < now()
-               THEN -EXTRACT(EPOCH FROM events.start_time)
-               ELSE EXTRACT(EPOCH FROM events.start_time) END AS time_key,
-          COUNT(*) OVER (PARTITION BY COALESCE(events.recurring_id, events.id)) AS series_count
-        SQL
-        .to_sql
+    match_titles(base.unscope(:select, :includes, :order))
+      .select(<<~SQL.squish)
+        events.id,
+        COALESCE(events.recurring_id, events.id) AS series,
+        #{EVENT_ENDED} AS ended,
+        #{event_tier} AS tier,
+        #{event_similarity} AS sim,
+        #{EVENT_TIME_KEY} AS time_key,
+        COUNT(*) OVER (PARTITION BY COALESCE(events.recurring_id, events.id)) AS series_count
+      SQL
+      .to_sql
+  end
+
+  EVENT_ENDED = "(events.end_time < now())".freeze
+  # Upcoming: soonest first. Ended: most recent first.
+  EVENT_TIME_KEY = <<~SQL.squish.freeze
+    (CASE WHEN events.end_time < now()
+          THEN -EXTRACT(EPOCH FROM events.start_time)
+          ELSE EXTRACT(EPOCH FROM events.start_time) END)
+  SQL
+
+  def event_tier
+    tier_sql(exact: [ "events.title" ], prefix: [ "events.title" ], word: "events.title")
+  end
+
+  def event_similarity
+    "word_similarity(#{quoted}, events.title)"
   end
 
   def event_series_sql(base)

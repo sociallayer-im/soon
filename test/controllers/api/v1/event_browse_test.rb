@@ -31,6 +31,31 @@ class EventBrowseTest < ActionDispatch::IntegrationTest
     assert_equal [past.id], json_response["data"].map { |e| e["id"] }
   end
 
+  # The group page's search box sends search_title without a collection: it
+  # searches upcoming and ended together, ranked like global search, and keeps
+  # every occurrence of a recurring series.
+  test "title search without a collection ranks upcoming first and keeps each occurrence" do
+    owner = create_user
+    group = create_group(owner: owner)
+    ev = ->(title, days, **a) {
+      create_event(group: group, owner: owner, status: "published", title: title,
+        start_time: days.days.from_now, end_time: days.days.from_now + 2.hours, **a)
+    }
+    later = ev.("Big AI night", 9)
+    exact = ev.("AI", 5)
+    ended = ev.("AI Demo Day", -10)
+    weekly1 = ev.("AI weekly", 2, recurring_id: "w")
+    weekly2 = ev.("AI weekly", 3, recurring_id: "w")
+    ev.("Chiang Mai market", 1)
+
+    get "/api/v1/events", params: { group_id: group.id, search_title: "ai" }
+    assert_equal [ exact.id, weekly1.id, weekly2.id, later.id, ended.id ], json_response["data"].map { |e| e["id"] }
+
+    # Inside a tab, the tab's own order and filter still apply.
+    get "/api/v1/events", params: { group_id: group.id, search_title: "ai", collection: "past" }
+    assert_equal [ ended.id ], json_response["data"].map { |e| e["id"] }
+  end
+
   test "filters: search_title, tags, track, venue, pinned, skip_recurring" do
     owner = create_user
     group = create_group(owner: owner)
