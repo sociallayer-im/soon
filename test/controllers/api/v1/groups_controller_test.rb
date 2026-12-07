@@ -46,12 +46,12 @@ class Api::V1::GroupsControllerTest < ActionDispatch::IntegrationTest
     outsider = create_user
     group = create_group(owner: owner)
 
-    patch "/api/v1/groups/#{group.id}", params: { group: { name: "renamed" } }, headers: auth_headers(outsider)
+    patch "/api/v1/groups/#{group.id}", params: { group: { nickname: "Renamed" } }, headers: auth_headers(outsider)
     assert_response :forbidden
 
-    patch "/api/v1/groups/#{group.id}", params: { group: { name: "renamed" } }, headers: auth_headers(owner)
+    patch "/api/v1/groups/#{group.id}", params: { group: { nickname: "Renamed" } }, headers: auth_headers(owner)
     assert_response :success
-    assert_equal "renamed", group.reload.name
+    assert_equal "Renamed", group.reload.nickname
   end
 
   test "destroy requires group admin/owner" do
@@ -87,9 +87,9 @@ class Api::V1::GroupsControllerTest < ActionDispatch::IntegrationTest
     parent = create_group(owner: owner)
     child = create_group(name: "child-group", parent_id: parent.id)
 
-    patch "/api/v1/groups/#{child.id}", params: { group: { name: "child-renamed" } }, headers: auth_headers(owner)
+    patch "/api/v1/groups/#{child.id}", params: { group: { nickname: "Child Renamed" } }, headers: auth_headers(owner)
     assert_response :forbidden
-    assert_equal "child-group", child.reload.name
+    assert_nil child.reload.nickname
   end
 
   test "create under an unmanaged parent is forbidden" do

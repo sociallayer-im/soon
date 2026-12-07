@@ -52,6 +52,13 @@ class GroupBlueprint < Blueprinter::Base
       group.parent_id if !SurfGroupVisibility.group_ids || SurfGroupVisibility.group_ids.include?(group.parent_id)
     end
 
+    # The homepage pop-up city request (PopupCityApplication): nil (never
+    # asked), pending, approved (on the homepage) or rejected.
+    field :popup_city_status do |group|
+      PopupCityApplication.status(group)
+    end
+    field :popup_city_requested_at
+
     field :opening_hours do |group|
       group.data["opening_hours"]
     end

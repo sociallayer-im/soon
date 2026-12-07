@@ -3,7 +3,7 @@ class Api::V1::GroupsController < Api::BaseController
   include DataWhitelist
   # Group pages and the public directory are public.
   skip_before_action :authenticate!, only: %i[show directory]
-  before_action :set_group, only: %i[update destroy freeze send_email resubmit]
+  before_action :set_group, only: %i[update destroy freeze send_email resubmit popup_city_review]
 
   def index
     scope = current_user.groups
@@ -134,6 +134,7 @@ class Api::V1::GroupsController < Api::BaseController
     # Enqueued after the transaction commits, not inside it — a job picked up
     # before the commit lands would look up a group that isn't there yet.
     GroupRegisteredMailJob.perform_later(group_id: group.id)
+    PopupCityApplication.record!(group)
     render json: GroupBlueprint.render(group, view: :detail, viewer_id: current_user&.id,
                                        member_group_ids: member_group_ids,
                                        managed_group_ids: managed_group_ids), status: :created
@@ -158,6 +159,12 @@ class Api::V1::GroupsController < Api::BaseController
     return render_error("you do not manage the parent group", status: :forbidden) unless parent_ok?(group_params[:parent_id])
 
     attrs = group_params
+    # A group's handle is its address (sola.day/group/<name>, every shared
+    # link, the domains registry) and is fixed once chosen; the create screen
+    # says so. Sending the same name back, as edit forms do, is fine.
+    if attrs.key?(:name) && attrs[:name].to_s != @group.name
+      return render_error("a group's handle cannot be changed")
+    end
     if attrs.key?(:self_service_ticket_refunds) &&
         ActiveModel::Type::Boolean.new.cast(attrs[:self_service_ticket_refunds]) != @group.self_service_ticket_refunds &&
         !@group.memberships.exists?(user_id: current_user.id, role: %w[manager owner])
@@ -165,12 +172,36 @@ class Api::V1::GroupsController < Api::BaseController
     end
 
     if @group.update(attrs)
+      PopupCityApplication.record!(@group)
       render json: GroupBlueprint.render(@group, view: :detail, viewer_id: current_user&.id,
                                          member_group_ids: member_group_ids,
                                          managed_group_ids: managed_group_ids)
     else
       render_error(@group.errors.full_messages.join(", "))
     end
+  end
+
+  # GET /api/v1/groups/popup_city_applications — platform admins: groups
+  # waiting for a pop-up city decision, oldest request first.
+  def popup_city_applications
+    return render_error("forbidden", status: :forbidden) unless current_user.platform_admin?
+
+    scope = Group.where(active: true, popup_city_status: "pending").order(:popup_city_requested_at)
+    render_collection scope, blueprint: GroupBlueprint, view: :card, managed_group_ids: managed_group_ids
+  end
+
+  # POST /api/v1/groups/:id/popup_city_review {decision: approve|reject}
+  # Platform admins only; see PopupCityApplication.
+  def popup_city_review
+    return render_error("forbidden", status: :forbidden) unless current_user.platform_admin?
+
+    decision = params[:decision].to_s
+    return render_error("decision must be approve or reject") unless PopupCityApplication::DECISIONS.include?(decision)
+
+    PopupCityApplication.review!(@group, decision:, reviewer: current_user)
+    render json: GroupBlueprint.render(@group.reload, view: :detail, viewer_id: current_user&.id,
+                                       member_group_ids: member_group_ids,
+                                       managed_group_ids: managed_group_ids)
   end
 
   def destroy
