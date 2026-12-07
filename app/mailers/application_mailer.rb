@@ -20,8 +20,24 @@ class ApplicationMailer < ActionMailer::Base
   layout "mailer"
   helper :mailer
   before_action :attach_inline_logo
+  after_action :skip_deactivated_recipients
 
   private
+
+  # A deactivated account (User#deprecated?) keeps its email on the row — it
+  # is still a sign-in identity, refused at sign-in — but is never written to
+  # again, by any mailer. Checked here, where every mail passes, rather than
+  # at each call site, so a new notification cannot forget it.
+  def skip_deactivated_recipients
+    to = Array(message.to)
+    return if to.empty?
+
+    dead = User.where(email: to, active: false).pluck(:email)
+    return if dead.empty?
+
+    live = to - dead
+    live.empty? ? message.perform_deliveries = false : message.to = live
+  end
 
   def attach_inline_logo
     attachments.inline[INLINE_LOGO_NAME] = {

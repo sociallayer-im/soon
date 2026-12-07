@@ -84,4 +84,16 @@ class DeactivatedAccountTest < ActionDispatch::IntegrationTest
     assert_not_includes User.admin_emails, @user.email
     assert_no_enqueued_emails { EventAttendeeMailJob.perform_now(event_id: event.id, mailer_action: :updated) }
   end
+
+  test "no mailer writes to it, whatever the path" do
+    group = create_group(owner: create_user)
+    withdrawal = Withdrawal.create!(user: @user, group: group, amount: 100, bank_name: "b",
+                                    bank_account_number: "1", bank_account_name: "n")
+    @user.deprecate!
+
+    assert_no_emails do
+      GroupMailer.withdrawal_processed(withdrawal_id: withdrawal.id, recipient: @user.email).deliver_now
+      AuthMailer.login_code(email: @user.email, code: "123456").deliver_now
+    end
+  end
 end
