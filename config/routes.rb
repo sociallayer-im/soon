@@ -29,6 +29,9 @@ Rails.application.routes.draw do
 
   namespace :api do
     namespace :v1 do
+      # Handle availability while typing (sign-up, group creation). Public.
+      get "handles/check", to: "handles#check"
+
       # Auth (no JWT required, except bind_email)
       post "auth/request_code",   to: "auth#request_code"
       post "auth/verify_code",    to: "auth#verify_code"
@@ -167,11 +170,13 @@ Rails.application.routes.draw do
       # Before `resources :groups`, or /groups/directory resolves to #show with
       # id "directory".
       get "groups/directory", to: "groups#directory"
+      get "groups/popup_city_applications", to: "groups#popup_city_applications"
 
       resources :groups, except: %i[new edit] do
         member do
           post :freeze
           post :send_email
+          post :popup_city_review
         end
         get "deleted_event_history", to: "event_activities#deleted_events"
         resources :community_projects, only: %i[index show create update] do

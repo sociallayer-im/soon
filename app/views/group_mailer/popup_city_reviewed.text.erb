@@ -1,0 +1,11 @@
+<% if @approved %>Your pop-up city is live
+
+<%= @group.display_name %> is now shown among the pop-up cities on the <%= MailerHelper::BRAND_NAME %> homepage.
+
+View it: <%= @group_url %>
+<% else %>Your pop-up city request was not approved
+
+<%= @group.display_name %> will not be shown among the homepage's pop-up cities for now. The group itself is unaffected.
+
+You can update its city, dates and cover in the group settings, which sends the request again: <%= @settings_url %>
+<% end %>

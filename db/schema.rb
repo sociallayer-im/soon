@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_06_100000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_08_100000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -824,6 +824,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_100000) do
     t.string "parent_id"
     t.string "permissions", default: [], array: true
     t.boolean "poll_enabled", default: false, null: false
+    t.datetime "popup_city_requested_at"
+    t.datetime "popup_city_reviewed_at"
+    t.string "popup_city_status"
     t.string "ref_id"
     t.boolean "require_event_approval", default: false, null: false
     t.string "requirement_tag_list", default: [], array: true
@@ -843,6 +846,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_06_100000) do
     t.index ["name"], name: "index_groups_on_name_trgm", opclass: :gin_trgm_ops, using: :gin
     t.index ["nickname"], name: "index_groups_on_nickname_trgm", opclass: :gin_trgm_ops, using: :gin
     t.index ["parent_id"], name: "index_groups_on_parent_id"
+    t.index ["popup_city_status"], name: "index_groups_on_pending_popup_city", where: "((popup_city_status)::text = 'pending'::text)"
     t.index ["ref_id"], name: "index_groups_on_ref_id", where: "(ref_id IS NOT NULL)"
   end
 

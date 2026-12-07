@@ -1,0 +1,16 @@
+<% if @approved %>
+<h1 style="margin: 0 0 12px; font-size: 20px; color: #111827;">Your pop-up city is live</h1>
+<p style="margin: 0 0 16px; color: #4b5563;">
+  <strong><%= @group.display_name %></strong> is now shown among the pop-up cities on the <%= MailerHelper::BRAND_NAME %> homepage.
+</p>
+<%= cta_button "View group", @group_url %>
+<% else %>
+<h1 style="margin: 0 0 12px; font-size: 20px; color: #111827;">Your pop-up city request was not approved</h1>
+<p style="margin: 0 0 16px; color: #4b5563;">
+  <strong><%= @group.display_name %></strong> will not be shown among the homepage's pop-up cities for now. The group itself is unaffected.
+</p>
+<p style="margin: 0 0 16px; color: #4b5563;">
+  You can update its city, dates and cover in the group settings, which sends the request again.
+</p>
+<%= cta_button "Group settings", @settings_url %>
+<% end %>

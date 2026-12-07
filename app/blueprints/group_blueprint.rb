@@ -49,6 +49,13 @@ class GroupBlueprint < Blueprinter::Base
            :group_ticket_event_id,
            :memberships_count, :events_count, :parent_id, :city
 
+    # The homepage pop-up city request (PopupCityApplication): nil (never
+    # asked), pending, approved (on the homepage) or rejected.
+    field :popup_city_status do |group|
+      PopupCityApplication.status(group)
+    end
+    field :popup_city_requested_at
+
     field :opening_hours do |group|
       group.data["opening_hours"]
     end
