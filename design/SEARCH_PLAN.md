@@ -1,6 +1,6 @@
 # 搜索优化方案
 
-状态：已实现（2026-12-06），第 1 至 4 期一起完成，尚未上线。实现和原设计不同的地方已在对应章节改过来。
+状态：已上线（2026-12-07）。第 1 至 4 期一起完成，sola.day 和 soda.fan 都已部署。实现和原设计不同的地方已在对应章节改过来；上线后补做的群组主页搜索、用户链接修复和 soda.fan 的差别见 §9 至 §12。
 范围：sola.day 的全站搜索，包括后端 `GET /api/v1/search` 和前端 `/search` 页面、顶栏搜索框。
 
 ## 0. 已确认的决定（2026-12-06）
@@ -183,7 +183,7 @@
 
 **部署顺序**：先后端，再前端。新字段只是新增，旧前端不受影响。
 
-**soda.fan**：代码共享。本方案先只在 sola.day 上线；同步到 `integration/soda-merge` 时，按那条线的方式手动执行迁移。
+**soda.fan**：代码共享。先在 sola.day 上线（2026-12-07 03:45 UTC），同日同步到 `integration/soda-merge`，迁移手动执行（见 §11）。
 
 ## 7. 测试
 
@@ -209,3 +209,65 @@
 - **排序**：标题命中的排在只在描述命中的前面，未结束的排在已结束的前面。
 - **2 个字符的关键词**：用不上索引，要在清洗后的文本上扫描（约 40 MB）。超过 300ms 的话，2 个字符的关键词就只搜标题。
 - **不能做的**：直接在原始描述上搜。生产实测 2.3 秒。
+
+## 9. 上线记录
+
+| 时间（UTC） | 部署 | 后端 | 前端 |
+|---|---|---|---|
+| 2026-12-07 03:45 | sola.day | soon `main` `f6d4883`（迁移 `20261206100000` 启动时自动执行） | `seastar-app@32bfe86` |
+| 2026-12-07 | sola.day | 不变 | `seastar-app@aecf6d6`（§10.2 用户链接） |
+| 2026-12-07 | sola.day | soon `main` `4d21562` | `seastar-app@44f7275`（§10.1 群组主页搜索） |
+| 2026-12-07 05:45 | soda.fan | soon `integration/soda-merge` `2685a78` | `seastar-app@6319305`（中国区构建配置） |
+
+迁移 `20261206100000` 只新增：`search_logs` 表，以及社群、用户 `name` / `nickname` 的三元组索引，都是并发创建、可重复执行。sola.day 和 Surf 共用数据库，Surf 也能看到这些索引，没有影响。
+
+## 10. 上线后补做
+
+### 10.1 群组主页的活动搜索
+
+群组主页的搜索框调用 `GET /api/v1/events?group_id=&search_title=`，以前是简单的 `title ILIKE`，"AI" 也会命中 "Chiang Mai"，而且只在当前标签（即将开始 / 已结束）里搜。
+
+**已确认的决定（2026-12-07）**：已结束的活动也显示；系列活动**不合并**，每一场都列出（群组内看日程时需要每一场）。
+
+**后端（`4d21562`）**：
+- `search_title` 用和全站搜索相同的匹配规则（`SiteSearch#match_titles`），短英文词按整词匹配。
+- 不带 `collection` 时，按全站搜索的活动排序（`SiteSearch#event_order`）：未结束优先，标题匹配程度，时间由近到远。
+- 带 `collection` 时保持原来的排序，旧前端不受影响。
+
+**前端（`44f7275`，`EventHomeFilter`、`GroupEventHome`）**：
+- 停止输入 300ms 后自动搜索，回车立即搜索；不再显示整页 loading，过时的响应被丢弃（请求序号）。
+- 不传 `collection`，即将开始和已结束一起搜，结果按接口顺序分成"即将开始 / 进行中"和"已结束"两组，标题高亮，没有结果时有空状态，占位文字走翻译。
+- 清空搜索框后回到原来所在的标签。
+
+### 10.2 没有 handle 的用户
+
+起因：搜索结果里出现了昵称为 jiang、`name` 为空的用户，点进去是 `/profile/null`，打不开。生产上有 3,486 个活跃用户 `name` 为空。
+
+**前端（`aecf6d6`）**：
+- `src/utils/index.ts` 新增 `profilePath(user)`（有 handle 用 handle，没有就用 id）和 `profileHandle(user)`（同样的回退，用于按 handle 查询的地方）。个人主页和 `/users/:id` 两种都能解析。
+- 所有显示用户链接的地方（32 个文件）都改用 `profilePath`；个人主页各标签（活动、社群、徽章、发送中）的查询改用 `profileHandle`。
+- 个人主页二维码旁边加"复制 ID"按钮。
+- 顺带修复：冻结群组后跳到 `/profile/undefined`。
+
+## 11. soda.fan（`integration/soda-merge`）的差别
+
+soda 分支的公开规则比主线严，移植时做了以下调整（`3e8fd72`、`7cf86b5`、`2685a78`）：
+
+- **活动范围**：`Event.publicly_discoverable`（群组已审核、活动未被下架、已发布且公开），再加 `with_track_access(nil)`。
+- **用户范围**：`User.publicly_discoverable`（资料设为公开的活跃用户）。
+- **预加载**：活动列表多预加载 `:event_roles`，和 soda 的其他列表一致。
+- **旧格式接口接受任意非空关键词**：小程序还在用不带 `type` 的旧格式，并且会搜单个汉字（如"城"）。主线的旧格式要求至少 2 个字符，soda 上放宽；网页端新搜索仍然要求至少 2 个字符。测试：`test/controllers/api/v1/discover_test.rb`。
+- soda 的 `DiscoverController` 只保留首页接口，旧的 `search` 方法删除，路由由 `SearchController` 接管。
+- 迁移手动执行（soda 启动时不跑迁移），执行前备份：`/root/surf-data-backups/sola_soon_db-before-search-20261207T052844Z.dump`。
+
+## 12. 提交
+
+| 仓库 | 提交 | 内容 |
+|---|---|---|
+| soon | `2c9e2f6`、`76c0e01` | 本方案 |
+| soon | `f6d4883` | 排序、分页、计数、联想、点击记录、搜索日志、索引 |
+| seastar-app | `32bfe86` | 搜索结果页、顶栏搜索 |
+| seastar-app | `aecf6d6` | 用户链接按 id 回退，复制 ID 按钮 |
+| soon | `4d21562` | 群组主页搜索使用全站搜索的匹配和排序 |
+| seastar-app | `44f7275` | 群组主页搜索：边输入边搜、分组、高亮 |
+| soon `integration/soda-merge` | `3e8fd72`、`7cf86b5`、`2685a78` | 移植到 soda 分支及其调整 |

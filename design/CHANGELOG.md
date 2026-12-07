@@ -2,6 +2,20 @@
 
 All notable changes to `soon/` are recorded here.
 
+## 2026-12-07 — Search rework, group page search, links for users without a handle
+
+| Deployment | Backend | Frontend |
+|---|---|---|
+| sola.day | soon `main` `4d21562` | `seastar-app@44f7275` |
+| soda.fan | soon `integration/soda-merge` `2685a78` | `seastar-app@6319305` |
+
+One migration, `20261206100000` (search_logs + trigram indexes on group/user name and nickname); additive and concurrent. Applied by hand on soda.fan. Details: SEARCH_PLAN.md.
+
+- Global search (`f6d4883`): events by title only, ranked not-ended first then by match quality; short Latin keywords (AI, DAO) match whole words; a recurring series shows once. Tabs All / Events / Communities / People with counts and paging; header typeahead (`/search/suggest`); an anonymous search log kept 90 days.
+- Group page search (`4d21562`): the same matching and ranking for `search_title`; upcoming and ended together; recurring events are not merged.
+- Users without a handle are linked by id everywhere (frontend `aecf6d6`).
+- soda.fan: search uses that line's stricter `publicly_discoverable` scopes, and the legacy shape accepts one-character keywords for the mini program.
+
 ## 2026-12-07 — Schedules on phones, slim schedule loading
 
 | Deployment | Backend | Frontend |
