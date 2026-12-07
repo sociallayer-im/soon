@@ -48,14 +48,38 @@ class Api::V1::AuthControllerTest < ActionDispatch::IntegrationTest
     assert_equal "Code sent", json_response["message"]
   end
 
-  test "request_code invalidates prior unused codes so only the latest is valid" do
+  # A mail can arrive late: the earlier code still signs in after a re-request.
+  test "request_code keeps earlier login codes valid" do
     user = create_user
     post "/api/v1/auth/request_code", params: { email: user.email }
     first = AuthCode.for_recipient(user.email).order(:created_at).last
     post "/api/v1/auth/request_code", params: { email: user.email }
 
-    assert first.reload.used?, "the earlier code should be invalidated"
-    assert_equal 1, AuthCode.active.for_recipient(user.email).count
+    assert_not first.reload.used?
+    assert_equal 2, AuthCode.active.for_recipient(user.email).count
+    post "/api/v1/auth/verify_code", params: { email: user.email, code: first.code }
+    assert_response :success
+    assert first.reload.used?
+  end
+
+  test "request_code caps sign-in codes per hour" do
+    user = create_user
+    Api::V1::AuthController::PHONE_CODE_HOURLY_LIMIT.times do
+      post "/api/v1/auth/request_code", params: { email: user.email }
+      assert_response :success
+    end
+    assert_no_difference "AuthCode.count" do
+      post "/api/v1/auth/request_code", params: { email: user.email }
+    end
+    assert_response :too_many_requests
+  end
+
+  test "request_code for binding retires the earlier bind code" do
+    user = create_user
+    post "/api/v1/auth/request_code", params: { email: "bind-#{user.email}", context: "bind_email" }
+    first = AuthCode.last
+    post "/api/v1/auth/request_code", params: { email: "bind-#{user.email}", context: "bind_email" }
+    assert first.reload.used?
   end
 
   test "verify_code burns the code after too many wrong attempts" do
