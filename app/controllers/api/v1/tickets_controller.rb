@@ -16,7 +16,7 @@ class Api::V1::TicketsController < Api::BaseController
 
   # POST /api/v1/events/:event_id/tickets
   def create
-    authorize @event, :update?
+    authorize @event, :manage_tickets?
     return if stripe_setting_rejected?(@event)
     return if wechat_organizer_rejected?(@event)
     return if new_payment_method_rejected?(@event)
@@ -36,7 +36,7 @@ class Api::V1::TicketsController < Api::BaseController
 
   # PATCH /api/v1/events/:event_id/tickets/:ticket_id
   def update
-    authorize @event, :update?
+    authorize @event, :manage_tickets?
     return render_not_found unless @ticket
     authorize @event.group, :manage?, policy_class: GroupPolicy if @ticket.private_track_ids.present?
     return if stripe_setting_rejected?(@event)
@@ -54,7 +54,7 @@ class Api::V1::TicketsController < Api::BaseController
   # Sold tickets must stay (ticket_items reference them) — retire with status
   # "inactive" instead; unsold tickets are destroyed outright.
   def destroy
-    authorize @event, :update?
+    authorize @event, :manage_tickets?
     return render_not_found unless @ticket
     authorize @event.group, :manage?, policy_class: GroupPolicy if @ticket.private_track_ids.present?
 
@@ -725,7 +725,7 @@ class Api::V1::TicketsController < Api::BaseController
   # POST /api/v1/tickets/set_coupon
   def set_coupon
     event = Event.find(params[:event_id])
-    authorize event, :update?
+    authorize event, :manage_tickets?
 
     # _destroy is translated to a soft delete (removed: true): ticket_items
     # keep a valid coupon_id for their audit trail, and Coupon#available?
@@ -754,7 +754,7 @@ class Api::V1::TicketsController < Api::BaseController
   # GET /api/v1/tickets/get_coupon?id=
   def get_coupon
     coupon = Coupon.find(params[:id])
-    authorize coupon.event, :update?
+    authorize coupon.event, :manage_tickets?
     render json: { coupon_id: coupon.id, code: coupon.code }
   end
 
@@ -908,21 +908,21 @@ class Api::V1::TicketsController < Api::BaseController
   # GET /api/v1/tickets/coupons?event_id=
   def coupons
     event = Event.find(params[:event_id])
-    authorize event, :update?
+    authorize event, :manage_tickets?
     render json: CouponBlueprint.render(event.coupons.where(removed: [false, nil]))
   end
 
   # GET /api/v1/tickets/coupon?id=
   def coupon
     coupon = Coupon.find(params[:id])
-    authorize coupon.event, :update?
+    authorize coupon.event, :manage_tickets?
     render json: CouponBlueprint.render(coupon)
   end
 
   # GET /api/v1/tickets/coupon_usage?coupon_id=
   def coupon_usage
     coupon = Coupon.find(params[:coupon_id])
-    authorize coupon.event, :update?
+    authorize coupon.event, :manage_tickets?
     render json: TicketItemBlueprint.render(TicketItem.includes(:user).where(coupon_id: coupon.id), view: :with_profile)
   end
 

@@ -97,6 +97,9 @@ class EventBlueprint < Blueprinter::Base
     field :can_edit, if: ->(_n, _o, options) { options.key?(:can_edit) } do |_event, options|
       options[:can_edit]
     end
+    field :can_manage_tickets, if: ->(_n, _o, options) { options.key?(:can_manage_tickets) } do |_event, options|
+      options[:can_manage_tickets]
+    end
     field(:activity_history_categories) { |_event, options| options[:activity_history_categories] }
     field(:group_pass_required) { |_event, options| options[:group_pass_required] }
     field(:group_pass_allows_join) { |_event, options| options[:group_pass_allows_join] }

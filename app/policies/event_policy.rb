@@ -120,6 +120,14 @@ class EventPolicy < ApplicationPolicy
   def update?  = private_track_access? && (owner?(record) || group_admin?(record.group) || event_co_host?(record))
   def destroy? = owner?(record) || group_admin?(record.group)
 
+  # Tickets, coupons and the event's list of roles. Everyone who may edit the
+  # event except a speaker: a speaker keeps the page they speak on up to date
+  # (title, time, description) but does not price it — and, since changing
+  # one's own role to co-host would be the way around that, does not decide
+  # who holds which role either.
+  def manage_tickets? = private_track_access? && (owner?(record) || group_admin?(record.group) || event_co_host?(record, TICKET_ROLES))
+  def manage_roles?   = manage_tickets?
+
   def view_activity_history?
     activity_history_categories.any?
   end
@@ -142,6 +150,7 @@ class EventPolicy < ApplicationPolicy
   # judge` so the next role added defaults to no power: a judge is listed on
   # the event, not in charge of it (design/HACKATHON_MODULE.md §2.1).
   EDITOR_ROLES = %w[group_host custom_host co_host speaker].freeze
+  TICKET_ROLES = (EDITOR_ROLES - %w[speaker]).freeze
 
   # "Full Pass: 2026-11-29 – 2026-12-18" — what a pass allows, for denial_message.
   def pass_coverage(pass, zh)
@@ -159,10 +168,10 @@ class EventPolicy < ApplicationPolicy
     [ticket.title, parts.join(", ").presence].compact.join(zh ? "：" : ": ")
   end
 
-  def event_co_host?(event)
+  def event_co_host?(event, among = EDITOR_ROLES)
     return false unless user
 
-    roles = event.event_roles.where(role: EDITOR_ROLES)
+    roles = event.event_roles.where(role: among)
     scope = roles.where(item_type: "User", item_id: user.id)
     scope = scope.or(roles.where(email: user.email)) if user.email.present?
     scope.exists?
