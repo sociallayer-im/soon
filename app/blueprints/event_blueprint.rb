@@ -107,6 +107,9 @@ class EventBlueprint < Blueprinter::Base
       options[:can_manage_tickets]
     end
     field(:activity_history_categories) { |_event, options| options[:activity_history_categories] }
+    # "owner" when a group manager routed this event's WeChat revenue to its
+    # organizer (EventsController#wechat_payee), else "group".
+    field(:wechat_payee) { |event, _options| event.wechat_payee_id.present? && event.wechat_payee_id == event.owner_id ? "owner" : "group" }
     field(:group_pass_required) { |_event, options| options[:group_pass_required] }
     field(:group_pass_allows_join) { |_event, options| options[:group_pass_allows_join] }
     association :current_group_passes, blueprint: TicketBlueprint,

@@ -5,6 +5,9 @@ class TicketItem < ApplicationRecord
   belongs_to :participant, optional: true
   belongs_to :payment_method, optional: true
   belongs_to :group, optional: true
+  # The person whose own pool a WeChat order's revenue belongs to (see
+  # Event#wechat_payee_id); nil means the group's shared pool.
+  belongs_to :payee, class_name: "User", optional: true
   belongs_to :coupon, optional: true
 
   has_many :refunds, dependent: :destroy

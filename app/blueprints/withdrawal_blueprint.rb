@@ -11,9 +11,11 @@ class WithdrawalBlueprint < Blueprinter::Base
   # The pool is shared, so a manager looking at its history needs to know
   # which of them asked for each payout.
   field :requested_by do |w| w.user.nickname.presence || w.user.name end
+  # A personal pool's request (Withdrawal#payee) rather than the group's.
+  field :personal do |w| w.payee_id.present? end
 
   view :admin do
-    fields :group_id, :user_id, :processed_by_id
+    fields :group_id, :user_id, :processed_by_id, :payee_id
     field :group_name do |w| w.group.name end
     field :processed_by_name do |w| w.processed_by&.nickname || w.processed_by&.name end
   end

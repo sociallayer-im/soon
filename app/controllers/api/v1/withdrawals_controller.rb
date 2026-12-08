@@ -9,24 +9,31 @@ class Api::V1::WithdrawalsController < Api::BaseController
 
   # GET /api/v1/withdrawals/groups — every group the caller manages, with
   # its current WeChat balance, so the frontend can offer a picker without
-  # an N+1 round trip per group.
+  # an N+1 round trip per group. `personal` lists the caller's own pools:
+  # groups where a manager routed an event's revenue to them (payee). A
+  # separate key, so a client that only knows group pools is unaffected.
   def groups
     data = Withdrawal.manageable_groups(current_user).map do |group|
       { id: group.id, name: group.name }.merge(Withdrawal.breakdown(group))
     end
-    render json: { groups: data }
+    personal = Withdrawal.personal_groups(current_user).map do |group|
+      { id: group.id, name: group.name, personal: true }.merge(Withdrawal.breakdown(group, payee: current_user))
+    end
+    render json: { groups: data, personal: personal }
   end
 
   # GET /api/v1/withdrawals?group_id= — every withdrawal ever requested
   # against this group's pool, by any of its managers (it's their shared
   # money, not the caller's own private history).
+  # With personal=true, only the caller's own requests against their own pool.
   def index
-    render json: WithdrawalBlueprint.render(@group.withdrawals.includes(:user).order(created_at: :desc))
+    scope = @group.withdrawals.where(payee_id: @payee&.id)
+    render json: WithdrawalBlueprint.render(scope.includes(:user).order(created_at: :desc))
   end
 
-  # GET /api/v1/withdrawals/balance?group_id=
+  # GET /api/v1/withdrawals/balance?group_id=[&personal=true]
   def balance
-    render json: { group_id: @group.id }.merge(Withdrawal.breakdown(@group))
+    render json: { group_id: @group.id, personal: @payee.present? }.merge(Withdrawal.breakdown(@group, payee: @payee))
   end
 
   # POST /api/v1/withdrawals — group_id + bank details. Always withdraws the
@@ -43,11 +50,12 @@ class Api::V1::WithdrawalsController < Api::BaseController
   # of one group, who would each see the other's un-deducted balance.
   def create
     outcome = @group.with_lock do
-      amount = Withdrawal.available_balance(@group)
+      amount = Withdrawal.available_balance(@group, payee: @payee)
       next { error: "no withdrawable balance" } if amount <= 0
 
       withdrawal = @group.withdrawals.new(
         user: current_user,
+        payee: @payee,
         amount: amount,
         currency: "cny",
         status: "pending",
@@ -68,12 +76,18 @@ class Api::V1::WithdrawalsController < Api::BaseController
 
   private
 
+  # personal=true addresses the caller's own pool in the group (only ever
+  # their own — there is no way to name someone else's); otherwise the
+  # group's shared pool, which needs an owner/manager.
   def set_group
     group = Group.find_by(id: params[:group_id])
-    unless group && Withdrawal.may_manage?(current_user, group)
+    personal = ActiveModel::Type::Boolean.new.cast(params[:personal])
+    allowed = group && (personal ? Withdrawal.may_withdraw_personal?(current_user, group) : Withdrawal.may_manage?(current_user, group))
+    unless allowed
       render_error("not authorized", status: :forbidden)
       return
     end
     @group = group
+    @payee = current_user if personal
   end
 end

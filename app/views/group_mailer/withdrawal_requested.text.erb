@@ -1,8 +1,9 @@
 A withdrawal was requested
 
-<%= @requester.nickname.presence || @requester.name || @requester.id %> requested a withdrawal from <%= @group.display_name %>'s WeChat Pay balance on <%= MailerHelper::BRAND_NAME %>.
+<%= @requester.nickname.presence || @requester.name || @requester.id %> requested a withdrawal from <%= @withdrawal.payee_id ? "their personal revenue from #{@group.display_name}'s events" : "#{@group.display_name}'s WeChat Pay balance" %> on <%= MailerHelper::BRAND_NAME %>.
 
 Group: <%= @group.name %>
+Pool: <%= @withdrawal.payee_id ? "Personal (#{@requester.name})" : "Group" %>
 Amount: <%= format("%.2f", @withdrawal.amount / 100.0) %> <%= @withdrawal.currency.upcase %>
 Bank account: <%= @withdrawal.bank_name %> · <%= @withdrawal.bank_account_name %>
 Requested: <%= @withdrawal.created_at.strftime("%b %-d, %Y · %H:%M UTC") %>

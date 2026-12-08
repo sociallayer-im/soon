@@ -223,6 +223,7 @@ Rails.application.routes.draw do
           post :reject
           get  :email_recipients
           post :send_email
+          post :wechat_payee
         end
         resources :participants, only: %i[index create update destroy] do
           member do

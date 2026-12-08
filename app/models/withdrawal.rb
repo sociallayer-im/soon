@@ -16,6 +16,10 @@ class Withdrawal < ApplicationRecord
   belongs_to :user
   belongs_to :group
   belongs_to :processed_by, class_name: "User", optional: true
+  # Set: a request against this person's own pool in the group — revenue of
+  # events whose managers routed it to their organizer (Event#wechat_payee_id,
+  # snapshotted per order as TicketItem#payee_id). Nil: the group's shared pool.
+  belongs_to :payee, class_name: "User", optional: true
 
   STATUSES = %w(pending completed rejected).freeze
   validates :status, inclusion: { in: STATUSES }
@@ -48,6 +52,20 @@ class Withdrawal < ApplicationRecord
     Membership.exists?(user_id: user.id, group_id: group.id, role: %w[owner manager])
   end
 
+  # Groups in which this user has a personal pool: some WeChat order was
+  # routed to them. Only the payee themself may see or withdraw it — group
+  # managers withdraw the group's pool, never this one.
+  def self.personal_groups(user)
+    order_groups = TicketItem.left_outer_joins(:event)
+                             .where(payment_provider: "wechat", payee_id: user.id)
+                             .select(Arel.sql("COALESCE(events.group_id, ticket_items.group_id)"))
+    Group.where(id: order_groups)
+  end
+
+  def self.may_withdraw_personal?(user, group)
+    personal_groups(user).exists?(id: group.id)
+  end
+
   # A refund on a WeChat order can keep the service fee (see
   # Group#wechat_refund_fee_mode). Listed here because the balance arithmetic
   # below is where each mode ends up meaning something.
@@ -71,10 +89,14 @@ class Withdrawal < ApplicationRecord
   # == "group" rows) or its event's group_id (the common, ticket_type ==
   # "event" case) — an inner join alone would silently drop any order whose
   # event_id happens to be null.
-  def self.wechat_orders(group, statuses:, currency: "cny", settled_only: false)
+  #
+  # `payee` picks the pool: nil is the group's shared pool (orders routed to
+  # nobody), a user is that person's own pool in this group.
+  def self.wechat_orders(group, statuses:, currency: "cny", settled_only: false, payee: nil)
     scope = TicketItem.left_outer_joins(:event)
                       .where(payment_provider: "wechat", status: statuses, currency: currency)
                       .where("ticket_items.group_id = :gid OR events.group_id = :gid", gid: group.id)
+                      .where(payee_id: payee&.id)
     return scope unless settled_only
 
     scope.where(SETTLED_SQL, now: Time.current, cutoff: HOLD_WITHOUT_EVENT.ago)
@@ -96,9 +118,9 @@ class Withdrawal < ApplicationRecord
   #
   # F_org is summed over fully refunded orders too. Such an order holds no
   # money, but in "organizer" mode the fee on it is still owed.
-  def self.position(group, currency: "cny", settled_only: false)
-    live = wechat_orders(group, statuses: %w[succeeded partially_refunded], currency: currency, settled_only: settled_only)
-    every = wechat_orders(group, statuses: %w[succeeded partially_refunded refunded], currency: currency, settled_only: settled_only)
+  def self.position(group, currency: "cny", settled_only: false, payee: nil)
+    live = wechat_orders(group, statuses: %w[succeeded partially_refunded], currency: currency, settled_only: settled_only, payee: payee)
+    every = wechat_orders(group, statuses: %w[succeeded partially_refunded refunded], currency: currency, settled_only: settled_only, payee: payee)
     counted = %w[succeeded pending]
 
     gross = live.sum(:amount)
@@ -124,28 +146,28 @@ class Withdrawal < ApplicationRecord
   # or not. Negative when refunds (or their fees) have outrun what was left
   # after earlier withdrawals. A refund may not take this below zero: that
   # would be paying a buyer back with other groups' money.
-  def self.unclaimed_funds(group, currency: "cny")
-    position(group, currency: currency)[:net] - withdrawn_amount(group, currency: currency)
+  def self.unclaimed_funds(group, currency: "cny", payee: nil)
+    position(group, currency: currency, payee: payee)[:net] - withdrawn_amount(group, currency: currency, payee: payee)
   end
 
-  def self.withdrawn_amount(group, currency: "cny")
-    where(group: group, currency: currency, status: %w[pending completed]).sum(:amount)
+  def self.withdrawn_amount(group, currency: "cny", payee: nil)
+    where(group: group, payee_id: payee&.id, currency: currency, status: %w[pending completed]).sum(:amount)
   end
 
   # What's actually been settled and paid out, for the "cumulative
   # withdrawn" figure on the withdrawals page — pending requests aren't
   # money that has moved yet, so they don't belong in this total.
-  def self.total_withdrawn(group, currency: "cny")
-    where(group: group, currency: currency, status: "completed").sum(:amount)
+  def self.total_withdrawn(group, currency: "cny", payee: nil)
+    where(group: group, payee_id: payee&.id, currency: currency, status: "completed").sum(:amount)
   end
 
   # Everything a manager needs to check the number they are about to withdraw:
   # what came in, what went back to buyers, what the fees were, what is still
   # held until its event ends, and what has already been asked for or paid.
-  def self.breakdown(group, currency: "cny")
-    total = position(group, currency: currency)
-    settled = position(group, currency: currency, settled_only: true)
-    by_status = where(group: group, currency: currency, status: %w[pending completed]).group(:status).sum(:amount)
+  def self.breakdown(group, currency: "cny", payee: nil)
+    total = position(group, currency: currency, payee: payee)
+    settled = position(group, currency: currency, settled_only: true, payee: payee)
+    by_status = where(group: group, payee_id: payee&.id, currency: currency, status: %w[pending completed]).group(:status).sum(:amount)
     pending = by_status["pending"].to_i
     completed = by_status["completed"].to_i
     # Never more than the group has overall: fees owed on a refunded upcoming
@@ -184,8 +206,8 @@ class Withdrawal < ApplicationRecord
   # inside a `group.with_lock` block (see WithdrawalsController#create) —
   # read here, then insert elsewhere, races two managers' concurrent
   # requests onto the same balance exactly as a single user's two tabs would.
-  def self.available_balance(group, currency: "cny")
-    breakdown(group, currency: currency)[:available_amount]
+  def self.available_balance(group, currency: "cny", payee: nil)
+    breakdown(group, currency: currency, payee: payee)[:available_amount]
   end
 
   private

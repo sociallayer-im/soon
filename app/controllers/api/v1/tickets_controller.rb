@@ -40,7 +40,7 @@ class Api::V1::TicketsController < Api::BaseController
     return render_not_found unless @ticket
     authorize @event.group, :manage?, policy_class: GroupPolicy if @ticket.private_track_ids.present?
     return if stripe_setting_rejected?(@event)
-    return if wechat_organizer_rejected?(@event)
+    return if wechat_organizer_rejected?(@event, @ticket)
     return if new_payment_method_rejected?(@event, @ticket)
 
     if @event.with_lock { @ticket.reload.update(ticket_params) }
@@ -555,7 +555,7 @@ class Api::V1::TicketsController < Api::BaseController
       if ticket_item.payment_provider == "wechat" && (pool = Ticketing::RefundTerms.group_for(ticket_item))
         pool.lock!
         needed = amount * Withdrawal::NET_NUM / Withdrawal::NET_DEN
-        if Withdrawal.unclaimed_funds(pool, currency: ticket_item.currency || "cny") < needed
+        if Withdrawal.unclaimed_funds(pool, currency: ticket_item.currency || "cny", payee: ticket_item.payee) < needed
           return render json: { code: "INSUFFICIENT_GROUP_BALANCE",
             error: "this group's WeChat Pay balance has already been withdrawn and cannot cover the refund" },
             status: :unprocessable_entity
@@ -1225,6 +1225,9 @@ class Api::V1::TicketsController < Api::BaseController
       credential_version: credential_version,
       stripe_setting_id: rail == "stripe" ? paymethod.stripe_setting_id : nil,
       wechat_pay_setting_id: rail == "wechat" ? paymethod.wechat_pay_setting_id : nil,
+      # Whose pool this revenue lands in (Withdrawal) — snapshotted so that
+      # re-pointing the event later never moves money already collected.
+      payee_id: rail == "wechat" ? @event.wechat_payee_id : nil,
       paid_at: status == "succeeded" ? Time.current : nil,
       reserved_until: status == "pending" ? RESERVATION_TTL.from_now : nil
     )
@@ -1254,12 +1257,17 @@ class Api::V1::TicketsController < Api::BaseController
   # (can_publish_event) could otherwise create a paid WeChat event nobody
   # but the group's managers can ever withdraw for — or worse, one whose
   # revenue nobody who touched it is authorized to see settled.
-  def wechat_organizer_rejected?(event)
+  #
+  # Editing a ticket that already takes WeChat counts too, whatever the
+  # request sends: otherwise the organizer of a member-owned event could
+  # reprice a WeChat ticket a manager set up by sending a price alone.
+  def wechat_organizer_rejected?(event, ticket = nil)
     # `chains` too: PaymentMethod#fiat_chain reads either, so a method sent as
     # chains: ["wechat"] is a WeChat method that the chain-only test let past.
     wechat = Array(ticket_params[:payment_methods_attributes]).any? do |pm|
       pm[:chain] == "wechat" || Array(pm[:chains]).include?("wechat")
     end
+    wechat ||= ticket&.payment_methods&.any? { |pm| pm.fiat_chain == "wechat" }
     return false unless wechat
 
     group_role = ->(user_id) { event.group.memberships.exists?(user_id: user_id, role: %w[manager owner]) }
@@ -1268,7 +1276,7 @@ class Api::V1::TicketsController < Api::BaseController
       render_error("only a group manager or owner may set up a WeChat-paid ticket")
       return true
     end
-    unless event.owner_id.present? && group_role.call(event.owner_id)
+    unless event.wechat_owner_accountable?(group_role)
       render_error("the event owner must be a group manager or owner for a WeChat-paid ticket")
       return true
     end

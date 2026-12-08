@@ -197,13 +197,13 @@ class UserMerger
 
     # Content and money: plain repoints, nothing unique per user.
     {
-      "events" => %w[owner_id], "markers" => %w[owner_id], "venues" => %w[owner_id],
+      "events" => %w[owner_id wechat_payee_id], "markers" => %w[owner_id], "venues" => %w[owner_id],
       "campaigns" => %w[owner_id], "stripe_settings" => %w[user_id],
-      "wechat_pay_settings" => %w[user_id], "withdrawals" => %w[user_id processed_by_id],
+      "wechat_pay_settings" => %w[user_id], "withdrawals" => %w[user_id processed_by_id payee_id],
       "badge_classes" => %w[creator_id], "badges" => %w[owner_id creator_id],
       "comments" => %w[user_id], "vouchers" => %w[sender_id receiver_id],
       "activities" => %w[initiator_id receiver_id],
-      "ticket_items" => %w[user_id], "refunds" => %w[requested_by_user_id],
+      "ticket_items" => %w[user_id payee_id], "refunds" => %w[requested_by_user_id],
       "coupon_redemptions" => %w[user_id], "after_sale_requests" => %w[user_id],
       "shipping_addresses" => %w[user_id], "shipments" => %w[operator_user_id],
       "shops" => %w[opened_by_user_id], "reviews" => %w[decided_by_id],

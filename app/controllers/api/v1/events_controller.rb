@@ -9,7 +9,7 @@ class Api::V1::EventsController < Api::BaseController
   # drafts/private events from anonymous viewers.
   skip_before_action :authenticate!, only: %i[index show days]
   before_action :authenticate_optional!, only: %i[index show days]
-  before_action :set_event, only: %i[show update destroy approve reject email_recipients send_email]
+  before_action :set_event, only: %i[show update destroy approve reject email_recipients send_email wechat_payee]
   before_action :refuse_oauth_payment_effects!, only: %i[create destroy]
 
   # Third-party apps acting for the user (design/SOCIAL_PROFILE.md §8.5).
@@ -247,6 +247,27 @@ class Api::V1::EventsController < Api::BaseController
     render json: { sent_count: count, test: false }
   end
 
+  # POST /api/v1/events/:id/wechat_payee { payee: "owner" | "group" }
+  # A group owner/manager decides where this event's WeChat Pay revenue goes:
+  # to the group's shared pool (default) or to the event's organizer, who then
+  # withdraws it personally. Only affects orders placed from now on — each
+  # order snapshots its payee (TicketItem#payee_id). Pointing it at the
+  # organizer is also what lets a manager set up a WeChat-paid ticket on an
+  # event a plain member owns (TicketsController#wechat_organizer_rejected?).
+  def wechat_payee
+    unless Withdrawal.may_manage?(current_user, @event.group)
+      return render_error("only a group manager or owner can decide where this event's revenue goes", status: :forbidden)
+    end
+
+    payee_id = case params[:payee].to_s
+    when "owner" then @event.owner_id
+    when "group" then nil
+    else return render_error("payee must be owner or group")
+    end
+    @event.update_columns(wechat_payee_id: payee_id, updated_at: Time.current)
+    render json: { wechat_payee: payee_id ? "owner" : "group" }
+  end
+
   private
 
   # Creating ticket tiers, or cancelling an event that sells tickets (which
@@ -482,7 +503,7 @@ class Api::V1::EventsController < Api::BaseController
 
     group_role = ->(user_id) { event.group.memberships.exists?(user_id: user_id, role: %w[manager owner]) }
     return "only a group manager or owner may set up a WeChat-paid ticket" unless group_role.call(current_user.id)
-    return "the event owner must be a group manager or owner for a WeChat-paid ticket" unless event.owner_id.present? && group_role.call(event.owner_id)
+    return "the event owner must be a group manager or owner for a WeChat-paid ticket" unless event.wechat_owner_accountable?(group_role)
 
     nil
   end

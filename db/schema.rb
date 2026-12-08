@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_08_110000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_08_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -421,6 +421,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_110000) do
     t.datetime "updated_at", null: false
     t.string "venue_id"
     t.string "visibility", default: "normal", comment: "normal | open_registration | unlisted"
+    t.string "wechat_payee_id"
     t.index ["city"], name: "index_events_on_city"
     t.index ["end_time"], name: "index_events_on_end_time"
     t.index ["form_id"], name: "index_events_on_form_id"
@@ -1568,6 +1569,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_110000) do
     t.decimal "original_price", precision: 40
     t.datetime "paid_at"
     t.string "participant_id"
+    t.string "payee_id"
     t.string "payment_method_id"
     t.string "payment_provider", comment: "stripe | evm | free"
     t.string "pricing_reason"
@@ -1595,6 +1597,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_110000) do
     t.index ["event_id", "status"], name: "index_ticket_items_on_event_id_and_status"
     t.index ["event_id"], name: "index_ticket_items_on_event_id"
     t.index ["participant_id"], name: "index_ticket_items_on_participant_id"
+    t.index ["payee_id"], name: "index_ticket_items_on_payee_id", where: "(payee_id IS NOT NULL)"
     t.index ["payment_method_id"], name: "index_ticket_items_on_payment_method_id"
     t.index ["provider_ref"], name: "index_ticket_items_on_provider_ref", unique: true, where: "(provider_ref IS NOT NULL)"
     t.index ["status", "reserved_until"], name: "index_ticket_items_sweeper"
@@ -1864,11 +1867,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_08_110000) do
     t.string "currency", default: "cny", null: false
     t.string "group_id", null: false
     t.text "note"
+    t.string "payee_id"
     t.datetime "processed_at"
     t.string "processed_by_id"
     t.string "status", default: "pending", null: false
     t.datetime "updated_at", null: false
     t.string "user_id", null: false
+    t.index ["group_id", "payee_id"], name: "index_withdrawals_on_group_id_and_payee_id"
     t.index ["group_id"], name: "index_withdrawals_on_group_id"
     t.index ["processed_by_id"], name: "index_withdrawals_on_processed_by_id"
     t.index ["user_id", "status"], name: "index_withdrawals_on_user_id_and_status"

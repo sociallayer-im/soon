@@ -33,7 +33,7 @@ class Api::V1::AdminWithdrawalsController < Api::BaseController
       # Refunds since the request was made may have taken the money it asked
       # for. Paying it now would be paying out other groups' takings: reject
       # this request and let the group ask again for what is actually there.
-      if params[:status] == "completed" && Withdrawal.unclaimed_funds(@withdrawal.group, currency: @withdrawal.currency) < 0
+      if params[:status] == "completed" && Withdrawal.unclaimed_funds(@withdrawal.group, currency: @withdrawal.currency, payee: @withdrawal.payee) < 0
         return render json: { code: "INSUFFICIENT_GROUP_BALANCE",
           error: "the group's balance no longer covers this withdrawal (refunds since it was requested) — " \
                  "reject it so the group can request the current balance" }, status: :unprocessable_entity

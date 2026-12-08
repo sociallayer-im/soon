@@ -1,6 +1,9 @@
 class Event < ApplicationRecord
   belongs_to :group, inverse_of: :events
   belongs_to :owner, class_name: "User"
+  # Set by a group manager (EventsController#wechat_payee): this event's
+  # WeChat revenue goes to its organizer's own pool, not the group's.
+  belongs_to :wechat_payee, class_name: "User", optional: true
   belongs_to :place, optional: true
   belongs_to :track, optional: true
   belongs_to :venue, optional: true
@@ -231,6 +234,17 @@ class Event < ApplicationRecord
     place&.name.presence || meeting_url.presence || external_url.presence
   end
 
+  # May this event take WeChat payments as far as its owner is concerned?
+  # Yes when the owner is accountable for the pool the money lands in: a
+  # group owner/manager (the group's pool), or the payee a manager routed
+  # this event's revenue to (their own pool). `group_role` answers "is this
+  # user an owner/manager of the event's group" for the caller.
+  def wechat_owner_accountable?(group_role)
+    return false if owner_id.blank?
+
+    group_role.call(owner_id) || wechat_payee_id == owner_id
+  end
+
   private
 
   def inherit_group_timezone
@@ -241,4 +255,5 @@ class Event < ApplicationRecord
     return unless start_time && end_time
     errors.add(:end_time, "must be after start time") if end_time <= start_time
   end
+
 end
