@@ -230,10 +230,29 @@ class WechatPayGateway
 
   # ---- internals ----
 
+  # WeChat shows this on the payment sheet and the bill, and REJECTS the
+  # order (not truncates) when it is over 127 BYTES — "字节数 136，大于最大值
+  # 127". It used to be cut at 120 characters, which a Chinese title (3 bytes a
+  # character) passes long before 127 bytes.
+  DESCRIPTION_MAX_BYTES = 127
+
   def self.description_for(event, ticket_item)
-    # WeChat truncates at 127 characters and shows this on the payment sheet
-    # and the bill.
-    [ event&.title, ticket_item.ticket&.title ].compact.join(" - ").presence&.slice(0, 120) || "Ticket"
+    text = [ event&.title, ticket_item.ticket&.title ].map { |t| t.to_s.strip }.reject(&:empty?).join(" - ")
+    truncate_bytes(text.presence || "Ticket", DESCRIPTION_MAX_BYTES)
+  end
+
+  # Cuts on a character boundary so the result is still valid UTF-8, marking
+  # the cut with "…" (3 bytes, counted in the limit).
+  def self.truncate_bytes(text, max)
+    return text if text.bytesize <= max
+
+    ellipsis = "…"
+    kept = +""
+    text.each_char do |char|
+      break if kept.bytesize + char.bytesize + ellipsis.bytesize > max
+      kept << char
+    end
+    kept.rstrip + ellipsis
   end
 
   def self.rfc3339(time)

@@ -153,6 +153,37 @@ class WechatPayGatewayTest < ActiveSupport::TestCase
     assert_match(/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}\z/, sent[:time_expire])
   end
 
+  # 2026-12-08: "AI 硬件手作课：亲手做一个「门外安全哨兵」/AI Hardware Craft for
+  # Total Beginners - Maker Pass (Includes Take-Home Kit)" is 136 bytes; WeChat
+  # refused the order ("字节数 136，大于最大值 127").
+  test "the description fits WeChat's 127-byte limit without breaking a character" do
+    event = @item.event
+    event.update_columns(title: "AI 硬件手作课：亲手做一个「门外安全哨兵」/AI Hardware Craft for Total Beginners")
+    @item.ticket.update_columns(title: "Maker Pass (Includes Take-Home Kit)")
+
+    text = WechatPayGateway.description_for(event, @item.reload)
+    assert_operator text.bytesize, :<=, 127
+    assert text.valid_encoding?
+    assert text.start_with?("AI 硬件手作课")
+    assert text.end_with?("…")
+
+    sent = nil
+    WechatPayGateway.stub :request, ->(_m, _p, setting:, body: nil) { sent = body; { "prepay_id" => "pp_2" } } do
+      WechatPayGateway.create_jsapi_order(@setting, @item, payer_openid: "o_buyer")
+    end
+    assert_operator sent[:description].bytesize, :<=, 127
+
+    # All Chinese, so every character is 3 bytes: still cut cleanly.
+    event.update_columns(title: "长" * 60)
+    text = WechatPayGateway.description_for(event, @item.reload)
+    assert_operator text.bytesize, :<=, 127
+    assert text.valid_encoding?
+
+    # Short enough: left exactly as it was.
+    event.update_columns(title: "深圳参访")
+    assert_equal "深圳参访 - Maker Pass (Includes Take-Home Kit)", WechatPayGateway.description_for(event, @item.reload)
+  end
+
   test "notify_url points at the backend origin, per merchant" do
     with_env("API_URL" => "https://api.juluo.xyz") do
       assert_equal "https://api.juluo.xyz/api/v1/webhooks/wechat/#{@setting.id}",
