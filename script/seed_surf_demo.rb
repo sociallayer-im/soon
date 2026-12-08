@@ -2,7 +2,7 @@
 # Stable handles/slugs make repeated runs idempotent; existing real data is untouched.
 require "json"
 raise "This fixture is only for soon_atlas" unless ActiveRecord::Base.connection_db_config.database == "soon_atlas"
-asset = ->(file) { "https://surf.generic.dev/assets/#{file}.png" }
+asset = ->(file) { "https://web.soda.fan/assets/#{file}.png" }
 manifest = {}
 ApplicationRecord.transaction do
   users = %w[lin summer chen momo iris river].each_with_index.map do |handle, i|

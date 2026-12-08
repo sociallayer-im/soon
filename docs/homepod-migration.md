@@ -1,6 +1,6 @@
 # Surf 后端迁移至 HomePod（2026-10-30）
 
-新入口 https://surf-api.sola.day；旧 soon.generic.dev 按用户要求停用。源数据库保留，不删除或覆盖。
+新入口 https://surf-api.sola.day；旧后端域名按用户要求停用。源数据库保留，不删除或覆盖。
 
 ## 目标环境
 
@@ -17,7 +17,7 @@
 
 ## 后续部署
 
-atlas.json 是 HomePod 配置，atlas.generic.json 仅保留历史配置，不要对旧环境重新执行 up。根 .atlas/link.json 已切换到 HomePod，旧私有链接保存在 .atlas/generic-preserved。
+atlas.json 是 HomePod 配置，不要对旧环境重新执行 up。根 .atlas/link.json 已切换到 HomePod，旧私有链接保存在 .atlas/generic-preserved。
 
 ```sh
 ATLAS_SERVER=https://atlas.sola.day \
@@ -35,7 +35,7 @@ ATLAS_CONFIG_DIR="$HOME/.config/atlas/homepod" \
 
 - Live deployment: dep_6124aca0-0d87-4daf-867d-5b42c1d12391，Atlas image release，https://surf-api.sola.day。
 - 镜像：`atlas.sola.day/ws_a8f71a94af044aad916152c9566df042/builds/surf-migrated@sha256:f23b6bdfa2fd0d522cd26e6294b43f9eacfe919ad40ae62b6068a140f147969e`。
-- 从 generic.dev 已验收的版本 22 镜像转存，摘要完全一致；应用代码对应 ea947fa，与迁移配置提交的 app/config/Gemfile/Dockerfile 无差异。image release 版本接口 gitCommit 为 null，溯源以该不可变摘要和源部署记录为准。
+- 从旧环境已验收的版本 22 镜像转存，摘要完全一致；应用代码对应 ea947fa，与迁移配置提交的 app/config/Gemfile/Dockerfile 无差异。image release 版本接口 gitCommit 为 null，溯源以该不可变摘要和源部署记录为准。
 - 冷构建触及 Runner 原 900 秒上限；重试在替换 Runner 前经 Atlas 正常取消。Atlas 源码 8795e016 移除该限制，HomePod 控制面已固定新 Runner 摘要。当前发布采用镜像复用，不等待再次冷编译。
 - HTTPS 普通证书校验通过；/up、/cities、/campaigns、/users/suggestions、/groups/directory、专题活动过滤全部 200；无 js_code 微信登录请求 422，真实微信登录尚需新包验收。
 - 容器连接确认 surf_production，8 用户、4 节点、11 活动、2 专题、30 报名。旧地址 /up 返回 404，sola.day 返回 200。
