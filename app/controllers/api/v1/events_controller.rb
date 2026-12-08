@@ -11,7 +11,7 @@ class Api::V1::EventsController < Api::BaseController
   # drafts/private events from anonymous viewers.
   skip_before_action :authenticate!, only: %i[index show tag_suggestions days]
   before_action :authenticate_optional!, only: %i[index show tag_suggestions days]
-  before_action :set_event, only: %i[show update destroy approve reject]
+  before_action :set_event, only: %i[show update destroy approve reject email_recipients send_email]
   before_action :refuse_oauth_payment_effects!, only: %i[create destroy]
 
   # Third-party apps acting for the user (design/SOCIAL_PROFILE.md §8.5).
@@ -255,6 +255,45 @@ class Api::V1::EventsController < Api::BaseController
     return render_error("event is not pending approval") unless @event.status == "pending"
     EventReview.reject!(@event, reviewer: current_user, reason: params[:reason])
     render json: EventBlueprint.render(@event.reload)
+  end
+
+  # GET /api/v1/events/:id/email_recipients — how many people each audience
+  # in send_email would reach (only those with a usable address).
+  def email_recipients
+    authorize @event, :email_attendees?
+    render json: EventBroadcast::AUDIENCES.index_with { |a| EventBroadcast.recipients(@event, [ a ]).size }
+  end
+
+  # POST /api/v1/events/:id/send_email { subject, content, audiences[], test }
+  # — the organizer writes to the event's registrants. audiences picks from
+  # attending (confirmed, paid if ticketed) / pending / waitlisted; default
+  # attending. With test=true the mail goes only to the sender's own address,
+  # so the preview can't be pointed at strangers.
+  def send_email
+    authorize @event, :email_attendees?
+    subject = params[:subject].to_s.strip
+    content = params[:content].to_s.strip
+    return render_error("subject and content are required") if subject.blank? || content.blank?
+    return render_error("subject is too long") if subject.length > 200
+    return render_error("content is too long") if content.length > 20_000
+
+    if ActiveModel::Type::Boolean.new.cast(params[:test])
+      return render_error("your account has no email address") if current_user.email.blank?
+      EventMailer.attendee_broadcast(event_id: @event.id, subject: subject, content: content,
+        recipient: current_user.email).deliver_later
+      return render json: { sent_count: 1, test: true }
+    end
+
+    audiences = Array(params[:audiences].presence || "attending").map(&:to_s)
+    unknown = audiences - EventBroadcast::AUDIENCES
+    return render_error("unknown audience: #{unknown.join(', ')}") if unknown.any?
+
+    count = EventBroadcast.recipients(@event, audiences).size
+    return render_error("no recipients with an email address") if count.zero?
+
+    EventBroadcastMailJob.perform_later(event_id: @event.id, subject: subject, content: content,
+      audiences: audiences)
+    render json: { sent_count: count, test: false }
   end
 
   private

@@ -1,0 +1,6 @@
+<p style="margin: 0 0 16px; color: #6b7280; font-size: 13px;">
+  A message from the organizers of <strong><%= @event.title %></strong><% if @group %> · <%= @group.display_name %><% end %>
+</p>
+<div style="white-space: pre-wrap; margin: 0 0 20px;"><%= @content %></div>
+
+<%= cta_button "View event", "#{MailerHelper::WEB_URL}/event/detail/#{@event.id}" %>

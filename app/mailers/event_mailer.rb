@@ -97,6 +97,20 @@ class EventMailer < ApplicationMailer
     mail(to: recipient, subject: "Updated — #{@event.title}")
   end
 
+  # The organizer writing to the event's registrants (EventBroadcastMailJob,
+  # or a test send to the organizer). Plain text: the template escapes it.
+  def attendee_broadcast(event_id:, subject:, content:, recipient:, recipient_user_id: nil)
+    @event = Event.find(event_id)
+    @group = @event.group
+    @content = content
+    return if recipient.blank?
+    # Someone who has since lost access to a private track gets nothing,
+    # rather than a message about an event they can't open.
+    return if recipient_user_id && !recipient_can_view_track?(recipient, recipient_user_id)
+
+    mail(to: recipient, subject: subject)
+  end
+
   def self_service_cancellation(ticket_item_id:, participant_id:, cancelled_at:, refund_id: nil)
     order = TicketItem.find(ticket_item_id)
     @event = order.event

@@ -121,6 +121,9 @@ class EventPolicy < ApplicationPolicy
   # silently revoked every co-host's edit access.
   def update?  = private_track_access? && (owner?(record) || group_admin?(record.group) || event_co_host?(record))
   def destroy? = owner?(record) || group_admin?(record.group)
+  # Mailing everyone registered is the organizer's or the group's voice —
+  # co-hosts and speakers can edit the event but not write to its attendees.
+  def email_attendees? = owner?(record) || group_admin?(record.group)
 
   # Tickets, coupons and the event's list of roles. Everyone who may edit the
   # event except a speaker: a speaker keeps the page they speak on up to date
