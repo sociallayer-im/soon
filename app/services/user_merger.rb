@@ -31,6 +31,10 @@
 #     must never be a way to gain privileges.
 #   - Federation keys (`fed_*` on users): `into` keeps its own actor; remote
 #     servers following `from`'s actor will see it go away.
+#
+# A table this code knows about but the database does not have yet (a feature
+# whose migration has not reached that database) is skipped: with no table
+# there is nothing of `from`'s in it to move. Skipped tables are logged.
 class UserMerger
   # Choices callers make with :into / :from, and the columns each one moves.
   IDENTITIES = {
@@ -225,8 +229,10 @@ class UserMerger
 
     # Orders: an idempotency key is unique per buyer; a clash means the same
     # client request was replayed on both accounts, so `from`'s copy drops it.
-    sql("UPDATE orders f SET idempotency_key = NULL WHERE f.user_id = #{q(@from.id)} AND f.idempotency_key IS NOT NULL " \
-        "AND EXISTS (SELECT 1 FROM orders i WHERE i.user_id = #{q(@into.id)} AND i.idempotency_key = f.idempotency_key)")
+    if table?("orders")
+      sql("UPDATE orders f SET idempotency_key = NULL WHERE f.user_id = #{q(@from.id)} AND f.idempotency_key IS NOT NULL " \
+          "AND EXISTS (SELECT 1 FROM orders i WHERE i.user_id = #{q(@into.id)} AND i.idempotency_key = f.idempotency_key)")
+    end
     move("orders", "user_id")
 
     # One per person per thing: `from`'s row goes where `into` already has one.
@@ -242,7 +248,6 @@ class UserMerger
     move_polymorphic("fed_follows", "local_type", "local_id", unique_with: %w[fed_actor_id direction])
     move_polymorphic("fed_deliveries", "sender_type", "sender_id")
     move_polymorphic("reports", "target_type", "target_id")
-    merge_carts
   end
 
   # Both in the same group: keep the higher-ranked role, not an arbitrary one.
@@ -311,15 +316,6 @@ class UserMerger
     move("blocks", "target_user_id", unique_with: %w[user_id])
   end
 
-  # A cart is per person per shop. When both have one for the same shop,
-  # `from`'s is dropped: it is an unplaced basket, not an order.
-  def merge_carts
-    dupes = "SELECT f.id FROM carts f JOIN carts i ON i.shop_id = f.shop_id AND i.user_id = #{q(@into.id)} WHERE f.user_id = #{q(@from.id)}"
-    sql("DELETE FROM cart_items WHERE cart_id IN (#{dupes})")
-    sql("DELETE FROM carts WHERE id IN (#{dupes})")
-    move("carts", "user_id")
-  end
-
   # Direct messages. Each conversation is keyed by its (sorted) pair of
   # people, so `from`'s conversations are re-keyed to `into`; where `into`
   # already talks to the same person, the two threads become one. A thread
@@ -369,6 +365,8 @@ class UserMerger
   # `clash` if given) are removed first — through `model` when its callbacks
   # must run, else directly.
   def move(table, column, unique_with: nil, clash: nil, model: nil)
+    return unless table?(table)
+
     if unique_with
       same = unique_with.map { |c| "i.#{c} = f.#{c}" }
       same << clash if clash
@@ -384,12 +382,24 @@ class UserMerger
   end
 
   def move_polymorphic(table, type_column, id_column, unique_with: nil)
+    return unless table?(table)
+
     if unique_with
       same = unique_with.map { |c| "i.#{c} = f.#{c}" }.join(" AND ")
       sql("DELETE FROM #{table} f WHERE f.#{type_column} = 'User' AND f.#{id_column} = #{q(@from.id)} AND EXISTS " \
           "(SELECT 1 FROM #{table} i WHERE i.#{type_column} = 'User' AND i.#{id_column} = #{q(@into.id)} AND #{same})")
     end
     sql("UPDATE #{table} SET #{id_column} = #{q(@into.id)} WHERE #{type_column} = 'User' AND #{id_column} = #{q(@from.id)}")
+  end
+
+  # Whether the database has this table; a missing one is logged once.
+  def table?(name)
+    @tables ||= conn.tables.to_set
+    return true if @tables.include?(name)
+
+    @skipped_tables ||= Set.new
+    Rails.logger.info("[user_merger] #{name} does not exist here; nothing to move") if @skipped_tables.add?(name)
+    false
   end
 
   def conn = User.connection
