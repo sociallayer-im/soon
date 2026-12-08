@@ -1,0 +1,5 @@
+A message from the organizers of <%= @event.title %><% if @group %> · <%= @group.display_name %><% end %>
+
+<%= @content %>
+
+View event: <%= MailerHelper::WEB_URL %>/event/detail/<%= @event.id %>
