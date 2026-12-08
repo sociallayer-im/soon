@@ -17,8 +17,7 @@ class Api::V1::OauthController < Api::BaseController
   rate_limit to: 10, within: 1.minute, only: :wifi_admission
 
   WICONNECT_WIFI_CALLBACK = "https://wiconnect.diaodiao.ink/auth/surf/callback".freeze
-  WICONNECT_APPLICATION_ID = "3mz5yyvlmotv4".freeze
-  WICONNECT_GROUP_IDS = %w[3mywjlvveoge2 3mz5yx5l5chbe].freeze
+  # Which client is which venue, and who each one admits: WiconnectVenue.
   WIFI_MEMBERS_ONLY = "Wi-Fi is for members of the venue's groups only".freeze
 
   # Surf (which shares this database's OAuth tables) issues codes and tokens
@@ -76,6 +75,10 @@ class Api::V1::OauthController < Api::BaseController
       previously_granted: grant&.scopes || [],
       # Surf currently authorizes every enabled client without an extra prompt.
       wifi_admission: wifi_admission_available?(app),
+      # A WiConnect venue's sign-in page: which methods to offer and whose
+      # members it admits (nil for every other client). See WiconnectVenue.
+      auth_methods: WiconnectVenue.for(app)&.auth_methods,
+      venue_name: WiconnectVenue.for(app)&.name,
       # Optional per-client accent (#rrggbb) for the hosted sign-in page; nil
       # means the page uses the Surf default.
       accent_color: app.accent_color.presence,
@@ -147,7 +150,7 @@ class Api::V1::OauthController < Api::BaseController
     end
 
     user = User.find_by(email: email, active: true)
-    if wifi_memberships(user).empty?
+    if wifi_memberships(user, app).empty?
       raise OauthError.new("access_denied", "Wi-Fi admission is unavailable", :forbidden)
     end
 
@@ -217,7 +220,7 @@ class Api::V1::OauthController < Api::BaseController
   private
 
   def wiconnect_application?(app)
-    app.provider == "surf" && app.id.to_s == WICONNECT_APPLICATION_ID
+    WiconnectVenue.for(app).present?
   end
 
   def wifi_admission_enabled?
@@ -225,31 +228,33 @@ class Api::V1::OauthController < Api::BaseController
   end
 
   def wifi_admission_available?(app)
-    wifi_admission_enabled? && wiconnect_application?(app) && app.confidential? &&
+    wifi_admission_enabled? && WiconnectVenue.for(app)&.quick && app.confidential? &&
       params[:redirect_uri] == WICONNECT_WIFI_CALLBACK &&
       params[:state].is_a?(String) && params[:state].present? && params[:state].bytesize <= 512
   end
 
   # WiConnect lets onto the network whoever it gets a code for. Signing in only
-  # proves the account, so its codes and tokens go to members of the Wi-Fi
-  # groups only (any role) — the same rule quick admission applies.
+  # proves the account, so its codes and tokens go to members of THIS venue's
+  # groups only (any role) — the same rule quick admission applies — however
+  # the session was obtained (email or phone code, Soda WeChat sign-in).
   def require_wifi_member!(app, user, error: "access_denied")
     return unless wiconnect_application?(app)
-    return if wifi_memberships(user).any?
+    return if wifi_memberships(user, app).any?
 
     raise OauthError.new(error, WIFI_MEMBERS_ONLY, error == "access_denied" ? :forbidden : :bad_request)
   end
 
-  def wifi_memberships(user)
-    return [] unless user&.active?
+  def wifi_memberships(user, app)
+    venue = WiconnectVenue.for(app)
+    return [] unless venue && user&.active?
 
     user.memberships.active.joins(:group)
-      .where(group_id: WICONNECT_GROUP_IDS, role: %w[owner manager member])
+      .where(group_id: venue.group_ids, role: %w[owner manager member])
       .where(groups: { active: true, review_status: "approved" }).to_a
   end
 
   def redeem_wifi_admission(app, record)
-    unless wifi_admission_enabled? && wiconnect_application?(app) && app.confidential? && app.status == "active" &&
+    unless wifi_admission_enabled? && WiconnectVenue.for(app)&.quick && app.confidential? && app.status == "active" &&
         record&.application_id == app.id && record.scopes == [WIFI_ADMISSION_SCOPE] &&
         record.redirect_uri == WICONNECT_WIFI_CALLBACK && record.redirect_uri == params[:redirect_uri] &&
         record.pkce_valid?(params[:code_verifier])
@@ -257,7 +262,7 @@ class Api::V1::OauthController < Api::BaseController
     end
 
     access = OauthAuthorizationCode.transaction do
-      if wifi_memberships(record.user).empty? || OauthAuthorizationCode.unused.where(id: record.id).update_all(used_at: Time.current).zero?
+      if wifi_memberships(record.user, app).empty? || OauthAuthorizationCode.unused.where(id: record.id).update_all(used_at: Time.current).zero?
         raise OauthError.new("invalid_grant", "Invalid Wi-Fi admission code")
       end
 
@@ -269,11 +274,12 @@ class Api::V1::OauthController < Api::BaseController
   end
 
   def render_wifi_identity(token, group_id)
-    unless wifi_admission_enabled? && wiconnect_application?(token.oauth_application) && (group_id.nil? || WICONNECT_GROUP_IDS.include?(group_id))
+    venue = WiconnectVenue.for(token.oauth_application)
+    unless wifi_admission_enabled? && venue&.quick && (group_id.nil? || venue.group_ids.include?(group_id))
       raise OauthError.new("insufficient_scope", "Admission tokens are limited to group queries", :forbidden)
     end
 
-    memberships = wifi_memberships(token.user)
+    memberships = wifi_memberships(token.user, token.oauth_application)
     memberships.select! { |membership| membership.group_id == group_id } if group_id
     render json: { admission: { issuer: OauthConfig.issuer,
       groups: memberships.map { |m| { id: m.group_id, expires_at: m.expires_at&.to_i } } } }

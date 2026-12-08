@@ -64,15 +64,20 @@ class Api::V1::OauthControllerTest < ActionDispatch::IntegrationTest
       assert_response :forbidden
       assert_equal "access_denied", json_response["error"]
 
-      # A plain member, a manager and an owner all count, in either group.
+      # A plain member, a manager and an owner all count.
       membership = create_membership(group: group, user: @user)
       post path, params: params, headers: auth_headers(@user)
       assert_response :success
       assert json_response["code"].present?
       assert_equal "resume", json_response["state"]
 
+      # This client is mushenzhen's: a 706 manager is not admitted here (706
+      # has its own client — WiconnectVenue, wiconnect_venue_test.rb).
       manager = create_user
       create_membership(group: other_group, user: manager, role: "manager")
+      post path, params: params, headers: auth_headers(manager)
+      assert_response :forbidden
+      create_membership(group: group, user: manager, role: "manager")
       post path, params: params, headers: auth_headers(manager)
       assert_response :success
 
