@@ -241,4 +241,19 @@ class UserMergeAccountTest < ActiveSupport::TestCase
     assert_equal %w[dupe-a dupe-b], WechatMiniprogramIdentity.where(user: @keep).order(:appid).pluck(:openid)
     assert_equal [ "sub-dupe" ], SodaIdentity.where(user: @keep).pluck(:subject)
   end
+
+  # Production can be behind this code: the shop, order and federation tables
+  # did not exist there yet (2026-12-08), and the merge failed on the first of
+  # them. Hidden here inside the test's own transaction, which rolls back.
+  test "tables the database does not have yet are skipped, and the rest still moves" do
+    missing = %w[coupon_redemptions after_sale_requests shipping_addresses shipments shops orders
+                 fed_participations fed_follows fed_deliveries]
+    missing.each { |table| User.connection.execute("ALTER TABLE #{table} RENAME TO #{table}_hidden") }
+    event = create_event(group: create_group, owner: @dupe)
+
+    @keep.merge_account(@dupe, name: :self, email: :self)
+
+    assert_equal @keep.id, event.reload.owner_id
+    assert @dupe.reload.deprecated?
+  end
 end
