@@ -1,6 +1,6 @@
 # Atlas deployment
 
-The frontend and API use separate services. The current backend directory is `surf-backend`; its public API is https://soon.generic.dev/api/v1. `/up` is the health endpoint; `/` may return404. The current `atlas.json` uses the original Dockerfile with context `.`, port8080.
+The frontend and API use separate services. The current backend directory is `surf-backend`; its public API is https://surf.soda.fan/api/v1. `/up` is the health endpoint; `/` may return404. The current `atlas.json` uses the original Dockerfile with context `.`, port8080.
 
 Run the existing Atlas CLI from this directory:
 

@@ -21,8 +21,8 @@ ApplicationRecord.transaction do
     campaign = Campaign.find_or_initialize_by(group: group, title: title)
     campaign.assign_attributes(owner: events.first.owner, status: "published", kicker: "Surf 功能演示 · #{group.city}",
       introduction: "#{introduction}\n\n这是 Surf 功能演示专题，所含活动并非真实线下招募，请勿按演示地点前往。",
-      cover_url: "https://surf.generic.dev/assets/#{image}.png",
-      media: [{"type" => "image", "url" => "https://surf.generic.dev/assets/#{image}.png"}], resource_links: [])
+      cover_url: "https://web.soda.fan/assets/#{image}.png",
+      media: [{"type" => "image", "url" => "https://web.soda.fan/assets/#{image}.png"}], resource_links: [])
     campaign.save!
     events.each_with_index do |event, index|
       link = campaign.campaign_events.find_or_initialize_by(event: event)

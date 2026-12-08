@@ -1,6 +1,6 @@
 # Surf 演示数据
 
-2026-10-28 写入 https://soon.generic.dev 使用的独立 `soon_atlas` 测试数据库。
+2026-10-28 写入旧后端（已停用）使用的独立 `soon_atlas` 测试数据库。
 
 ## 数据清单
 
@@ -19,7 +19,7 @@
 在正确运行容器中通过 Rails runner 执行（容器名称随部署变化）：
 
 ```sh
-ssh ubuntu@generic.dev 'docker exec -i <current-soon-container> bin/rails runner -' < script/seed_surf_demo.rb
+ssh <旧环境主机> 'docker exec -i <current-soon-container> bin/rails runner -' < script/seed_surf_demo.rb
 ```
 
 脚本使用稳定 handle、slug 和自然键，事务内写入；重复执行更新同一批演示数据。已过期活动会重新安排到执行日后 1–3 天，仍有效活动保持原日期。对已占用但没有演示标记的用户/社区 handle 拒绝覆盖。不修改真实账号、凭证、支付或邮件配置，不调用发送通知的控制器/任务。正常模型验证及计数回调仍执行。
@@ -32,4 +32,4 @@ ssh ubuntu@generic.dev 'docker exec -i <current-soon-container> bin/rails runner
 - `/api/v1/topics?group_id=...` 每个社区返回 3 篇帖子。
 - 7 个引用的图片 URL 均为 HTTP 200 / image/png。
 
-未修改后端服务源码或运行配置，无需重新部署。小程序图片能否显示仍取决于微信后台的 downloadFile 合法域名配置，应包含素材域名 `https://surf.generic.dev`。
+未修改后端服务源码或运行配置，无需重新部署。小程序图片能否显示仍取决于微信后台的 downloadFile 合法域名配置，应包含素材域名 `https://web.soda.fan`。
