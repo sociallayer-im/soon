@@ -156,32 +156,34 @@ class WechatPayGatewayTest < ActiveSupport::TestCase
   # 2026-12-08: "AI 硬件手作课：亲手做一个「门外安全哨兵」/AI Hardware Craft for
   # Total Beginners - Maker Pass (Includes Take-Home Kit)" is 136 bytes; WeChat
   # refused the order ("字节数 136，大于最大值 127").
-  test "the description fits WeChat's 127-byte limit without breaking a character" do
+  test "the description is the event title cut to 10 characters, well within WeChat's 127 bytes" do
     event = @item.event
     event.update_columns(title: "AI 硬件手作课：亲手做一个「门外安全哨兵」/AI Hardware Craft for Total Beginners")
     @item.ticket.update_columns(title: "Maker Pass (Includes Take-Home Kit)")
 
-    text = WechatPayGateway.description_for(event, @item.reload)
-    assert_operator text.bytesize, :<=, 127
-    assert text.valid_encoding?
-    assert text.start_with?("AI 硬件手作课")
-    assert text.end_with?("…")
+    assert_equal "AI 硬件手作课：亲…", WechatPayGateway.description_for(event, @item.reload)
 
     sent = nil
     WechatPayGateway.stub :request, ->(_m, _p, setting:, body: nil) { sent = body; { "prepay_id" => "pp_2" } } do
       WechatPayGateway.create_jsapi_order(@setting, @item, payer_openid: "o_buyer")
     end
+    assert_equal "AI 硬件手作课：亲…", sent[:description]
     assert_operator sent[:description].bytesize, :<=, 127
 
-    # All Chinese, so every character is 3 bytes: still cut cleanly.
-    event.update_columns(title: "长" * 60)
-    text = WechatPayGateway.description_for(event, @item.reload)
+    event.update_columns(title: "深圳参访")
+    assert_equal "深圳参访", WechatPayGateway.description_for(event, @item.reload)
+
+    # No event title: the ticket's, then a fallback.
+    event.update_columns(title: " ")
+    assert_equal "Maker Pass…", WechatPayGateway.description_for(event, @item.reload)
+    assert_equal "Ticket", WechatPayGateway.description_for(nil, TicketItem.new)
+  end
+
+  test "byte truncation never splits a character" do
+    text = WechatPayGateway.truncate_bytes("长" * 60, 127)
     assert_operator text.bytesize, :<=, 127
     assert text.valid_encoding?
-
-    # Short enough: left exactly as it was.
-    event.update_columns(title: "深圳参访")
-    assert_equal "深圳参访 - Maker Pass (Includes Take-Home Kit)", WechatPayGateway.description_for(event, @item.reload)
+    assert text.end_with?("…")
   end
 
   test "notify_url points at the backend origin, per merchant" do

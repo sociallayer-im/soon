@@ -235,10 +235,14 @@ class WechatPayGateway
   # 127". It used to be cut at 120 characters, which a Chinese title (3 bytes a
   # character) passes long before 127 bytes.
   DESCRIPTION_MAX_BYTES = 127
+  # Kept short on purpose: the payment sheet already names the merchant, and
+  # the bill only needs enough to recognize the event.
+  DESCRIPTION_MAX_CHARS = 10
 
   def self.description_for(event, ticket_item)
-    text = [ event&.title, ticket_item.ticket&.title ].map { |t| t.to_s.strip }.reject(&:empty?).join(" - ")
-    truncate_bytes(text.presence || "Ticket", DESCRIPTION_MAX_BYTES)
+    text = [ event&.title, ticket_item.ticket&.title ].map { |t| t.to_s.squish }.find(&:present?) || "Ticket"
+    text = "#{text[0, DESCRIPTION_MAX_CHARS].rstrip}…" if text.length > DESCRIPTION_MAX_CHARS
+    truncate_bytes(text, DESCRIPTION_MAX_BYTES)
   end
 
   # Cuts on a character boundary so the result is still valid UTF-8, marking
