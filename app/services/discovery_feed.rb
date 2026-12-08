@@ -81,7 +81,8 @@ class DiscoveryFeed
 
   def public_groups
     scope = Group.where(active: true, review_status: "approved")
-    @city ? scope.where(browse_city: @city) : scope
+    # Matched on `city`, not the derived browse_city — see DiscoveryCity.
+    @city ? DiscoveryCity.groups_in(@city, scope) : scope
   end
 
   def public_events
@@ -105,7 +106,7 @@ class DiscoveryFeed
   end
 
   def pools
-    @pools ||= Rails.cache.fetch(["discovery-pools-v1", SurfGroupVisibility.cache_key, @city, ENV["DISCUSSION_ENABLED"]], expires_in: 1.minute, race_condition_ttl: 5.seconds) do
+    @pools ||= Rails.cache.fetch(["discovery-pools-v2", SurfGroupVisibility.cache_key, @city, ENV["DISCUSSION_ENABLED"]], expires_in: 1.minute, race_condition_ttl: 5.seconds) do
       # Independent index-friendly queries: future events do not scan old rows first.
       future = public_events.where("start_time >= ?", @now).order(:start_time, :id).limit(POOL).pluck(:id)
       ongoing = public_events.where("start_time < ?", @now).order(:end_time, :id).limit(20).pluck(:id)

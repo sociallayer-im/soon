@@ -343,11 +343,9 @@ class Api::V1::EventsController < Api::BaseController
                                       .visible.select(:item_id))
     end
 
-    # An event's own city, or (for events without one) its group's.
-    if params[:city].present?
-      city = params[:city].to_s.strip
-      scope = scope.where("events.city = :city OR events.group_id IN (:groups)", city: city, groups: Group.where(city: city).select(:id))
-    end
+    # The event's own city or its group's, normalized like the discovery
+    # screens (上海 / 上海市 / Shanghai) — see DiscoveryCity.events_in.
+    scope = DiscoveryCity.events_in(params[:city], scope) if params[:city].present?
     scope = scope.where(id: CampaignEvent.where(campaign_id: params[:campaign_id]).select(:event_id)) if params[:campaign_id].present?
     scope = scope.where(venue_id: params[:venue_id]) if params[:venue_id].present?
     scope = scope.where(track_id: params[:track_id]) if params[:track_id].present?
