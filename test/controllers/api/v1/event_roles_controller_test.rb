@@ -179,4 +179,64 @@ class Api::V1::EventRolesControllerTest < ActionDispatch::IntegrationTest
     assert_response :created
     assert_equal "Group", json_response["item_type"]
   end
+
+  test "a co-host added by email is linked to the account with that email" do
+    owner = create_user
+    event = create_event(group: create_group(owner: owner), owner: owner)
+    target = create_user(nickname: "Julien")
+
+    # Typed into the name box, as the editor's "add without an account" sends it.
+    post "/api/v1/events/#{event.id}/event_roles",
+      params: { event_role: { item_type: "User", role: "co_host", display_name: target.email.upcase } },
+      headers: auth_headers(owner)
+    assert_response :created
+    role = event.event_roles.last
+    assert_equal target.id, role.item_id
+    assert_equal "Julien", role.display_name
+    assert_equal target.email.upcase, role.email
+
+    get "/api/v1/events/#{event.id}", headers: auth_headers(target)
+    assert_equal true, json_response["can_edit"]
+  end
+
+  test "an email with no account stays an invite, shown by the name before the @" do
+    owner = create_user
+    event = create_event(group: create_group(owner: owner), owner: owner)
+
+    post "/api/v1/events/#{event.id}/event_roles",
+      params: { event_role: { item_type: "User", role: "co_host", display_name: "nobody.here@example.org" } },
+      headers: auth_headers(owner)
+    assert_response :created
+    role = event.event_roles.last
+    assert_nil role.item_id
+    assert_equal "nobody.here@example.org", role.email
+    assert_equal "nobody.here", role.display_name
+  end
+
+  test "an email whose account is already on the event does not collide" do
+    owner = create_user
+    event = create_event(group: create_group(owner: owner), owner: owner)
+    target = create_user
+    event.event_roles.create!(item_type: "User", item_id: target.id, role: "speaker")
+
+    post "/api/v1/events/#{event.id}/event_roles",
+      params: { event_role: { item_type: "User", role: "co_host", email: target.email, display_name: "Their name" } },
+      headers: auth_headers(owner)
+    assert_response :created
+    role = event.event_roles.last
+    assert_nil role.item_id
+    assert_equal "Their name", role.display_name
+  end
+
+  test "an email given inline when creating the event links the account too" do
+    owner = create_user
+    group = create_group(owner: owner)
+    target = create_user
+    post "/api/v1/events",
+      params: { event: { title: "With co-host", group_id: group.id, start_time: 1.day.from_now, end_time: 2.days.from_now, timezone: "UTC" },
+                event_roles: [{ item_type: "User", role: "co_host", display_name: target.email }] },
+      headers: auth_headers(owner)
+    assert_response :created
+    assert_equal [target.id], EventRole.where(event_id: json_response["id"]).pluck(:item_id)
+  end
 end
