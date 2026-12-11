@@ -72,6 +72,51 @@ class Api::V1::EventsControllerTest < ActionDispatch::IntegrationTest
     assert_equal [event.id], json_response["data"].map { |e| e["id"] }
   end
 
+  test "index with role_name finds events by a co-host's or speaker's name" do
+    group = create_group
+    linked = create_user(nickname: "Ada Lovelace", name: "ada-lovelace")
+    by_account = create_event(group: group, owner: create_user, status: "published")
+    create_event_role(event: by_account, item: linked, role: "co_host", display_name: nil)
+    by_label = create_event(group: group, owner: create_user, status: "published")
+    EventRole.create!(event: by_label, item_type: "User", role: "speaker", display_name: "Grace Ada Hopper")
+    by_handle = create_event(group: group, owner: create_user, status: "published")
+    create_event_role(event: by_handle, item: create_user(name: "ada-handle"), role: "speaker")
+    unrelated = create_event(group: group, owner: create_user, status: "published")
+    create_event_role(event: unrelated, item: create_user(nickname: "Linus"), role: "co_host")
+
+    get "/api/v1/events", params: { role_name: "ada" }
+    assert_response :success
+    ids = json_response["data"].map { |e| e["id"] }
+    assert_equal [by_account.id, by_label.id, by_handle.id].sort, ids.sort
+
+    get "/api/v1/events", params: { role_name: "ADA", role_type: "speaker" }
+    assert_equal [by_label.id, by_handle.id].sort, json_response["data"].map { |e| e["id"] }.sort
+  end
+
+  test "index with role_name does not match emails, treats % literally, and still hides private events" do
+    group = create_group
+    with_email = create_event(group: group, owner: create_user, status: "published")
+    EventRole.create!(event: with_email, item_type: "User", role: "co_host", display_name: "Someone", email: "secret-person@example.com")
+    hidden = create_event(group: group, owner: create_user, status: "draft")
+    create_event_role(event: hidden, item: create_user(nickname: "Ada Private"), role: "speaker")
+
+    get "/api/v1/events", params: { role_name: "secret-person" }
+    assert_equal [], json_response["data"]
+    get "/api/v1/events", params: { role_name: "%" }
+    assert_equal [], json_response["data"]
+    get "/api/v1/events", params: { role_name: "Ada Private" }
+    assert_equal [], json_response["data"]
+  end
+
+  test "index with role_name searches beyond a signed-in caller's own groups" do
+    caller = create_user
+    event = create_event(group: create_group, owner: create_user, status: "published")
+    create_event_role(event: event, item: create_user(nickname: "Margaret"), role: "co_host")
+
+    get "/api/v1/events", params: { role_name: "margaret" }, headers: auth_headers(caller)
+    assert_equal [event.id], json_response["data"].map { |e| e["id"] }
+  end
+
   test "index with starred_id returns events the user has starred, in one query" do
     starrer = create_user
     group = create_group

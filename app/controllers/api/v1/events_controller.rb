@@ -21,7 +21,8 @@ class Api::V1::EventsController < Api::BaseController
   # Filters: group_id (TSID or slug), collection (upcoming|past|ongoing),
   # start_date/end_date (+timezone), search_title, tags, venue_id, track_id,
   # kind, category, pinned, skip_recurring, owner_id, attendee_id, co_host_id,
-  # starred_id (each of the last four accepts a TSID or username). Anonymous
+  # starred_id (each of the last four accepts a TSID or username),
+  # role_name (+ role_type): co-host/speaker/host name search. Anonymous
   # → public events; with a token the response also carries
   # is_attending/is_starred/is_owner flags.
   #
@@ -272,17 +273,38 @@ class Api::V1::EventsController < Api::BaseController
       Time.zone
   end
 
+  # role_name: events with a role (co-host, speaker, host, judge) whose name
+  # contains the text — the role's own display name, or the nickname/handle of
+  # the account or group it is linked to. Emails are not searched.
+  # role_type narrows to some roles (comma list or array of EventRole::ROLES).
+  def filter_by_role_name(scope)
+    pattern = "%#{EventRole.sanitize_sql_like(params[:role_name].to_s.strip)}%"
+    roles = EventRole.where(<<~SQL, pattern: pattern)
+      event_roles.display_name ILIKE :pattern
+      OR (event_roles.item_type = 'User' AND event_roles.item_id IN
+          (SELECT id FROM users WHERE nickname ILIKE :pattern OR name ILIKE :pattern))
+      OR (event_roles.item_type = 'Group' AND event_roles.item_id IN
+          (SELECT id FROM groups WHERE nickname ILIKE :pattern OR name ILIKE :pattern))
+    SQL
+    if params[:role_type].present?
+      types = Array(params[:role_type]).flat_map { |t| t.to_s.split(",") }.map(&:strip) & EventRole::ROLES
+      roles = types.any? ? roles.where(role: types) : roles.none
+    end
+    scope.where(id: roles.select(:event_id))
+  end
+
   def apply_filters(scope)
     if params[:group_id].present?
       @filter_group ||= Group.resolve!(params[:group_id])
       scope = scope.where(group_id: @filter_group.event_group_ids)
       # Group browsing and schedules omit unlisted events even for managers.
       scope = scope.where("events.visibility IS DISTINCT FROM ?", "unlisted")
-    elsif current_user && params[:owner_id].blank? && params[:attendee_id].blank?
+    elsif current_user && params[:owner_id].blank? && params[:attendee_id].blank? && params[:role_name].blank?
       # No group/user filter: an authenticated caller browses their own groups
       # (the pre-existing "my events" behavior); anonymous callers see all
       # public events (feeds/search). Profile-tab filters (owner_id/attendee_id)
-      # must NOT be narrowed to the viewer's groups.
+      # must NOT be narrowed to the viewer's groups, and neither is a search
+      # by role name, which looks across every event the caller can see.
       scope = scope.where(group_id: current_user.groups.select(:id))
     end
 
@@ -311,6 +333,7 @@ class Api::V1::EventsController < Api::BaseController
       co_host = User.resolve!(params[:co_host_id])
       scope = scope.where(id: EventRole.where(item_type: "User", item_id: co_host.id).select(:event_id))
     end
+    scope = filter_by_role_name(scope) if params[:role_name].present?
     if params[:starred_id].present?
       starrer = User.resolve!(params[:starred_id])
       scope = scope.where(id: Comment.where(user_id: starrer.id, comment_type: "star", item_type: "Event")
