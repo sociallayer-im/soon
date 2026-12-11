@@ -23,4 +23,39 @@ class EventRole < ApplicationRecord
   # backing unique index treats NULLs as distinct anyway.
   validates :item_id, uniqueness: { scope: [:event_id, :item_type], allow_nil: true,
                                     message: "can only have one role per item per event" }
+
+  EMAIL = /\A[^@\s]+@[^@\s]+\.[^@\s]+\z/
+
+  before_validation :link_account_by_email
+
+  private
+
+  # A person added by email is the account with that email, when there is one.
+  # The organizer can't find it themselves — search never matches emails, so
+  # nobody can look up whose an address is — which is how a co-host typed as
+  # "someone@example.com" ended up a bare name with no account and no rights.
+  # An email typed where the name goes is moved to `email`, so it isn't shown
+  # as the person's name either way.
+  def link_account_by_email
+    return unless item_type == "User" && item_id.blank?
+
+    name = display_name.to_s.strip
+    if email.blank? && name.match?(EMAIL)
+      self.email = name
+      self.display_name = nil
+    end
+    address = email.to_s.strip.downcase
+    return if address.blank?
+
+    user = User.where(active: true).find_by("lower(email) = ?", address)
+    # One role per account per event: someone already on the event keeps
+    # that role, and this one stays an email entry.
+    if user && !(event && event.event_roles.where(item_type: "User", item_id: user.id).where.not(id: id).exists?)
+      self.item_id = user.id
+      self.display_name = user.nickname.presence || user.name if display_name.blank? || display_name.strip.casecmp?(address)
+      self.image_url ||= user.image_url
+    elsif display_name.blank?
+      self.display_name = address.split("@").first
+    end
+  end
 end

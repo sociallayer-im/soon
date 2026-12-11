@@ -367,6 +367,7 @@ class Api::V1::EventsController < Api::BaseController
     # Narrower than can_edit: a speaker edits the event but not its tickets,
     # coupons or roles, so the editor leaves those sections out for them.
     options[:can_manage_tickets] = policy.manage_tickets? if current_user
+    options[:can_view_submissions] = policy.view_submissions? if current_user
     options[:activity_history_categories] = policy.activity_history_categories
     options[:group_pass_required] = policy.group_pass_required?
     options[:group_pass_allows_join] = policy.group_pass_allows_join?

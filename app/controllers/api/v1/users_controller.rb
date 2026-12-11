@@ -17,18 +17,29 @@ class Api::V1::UsersController < Api::BaseController
     render json: UserBlueprint.render(user, view: view)
   end
 
-  # GET /api/v1/users/by_email?email= — platform-admin-only. Email is the login
-  # identity and is never exposed on a public profile, so an open lookup would
-  # be an account-enumeration oracle; restricting it to platform admins keeps
-  # it an operator tool. Returns the public profile shape —
-  # the caller supplied the email, so echoing it back adds nothing.
-  def by_email
-    return render_error("Forbidden", status: :forbidden) unless current_user.platform_admin?
+  # GET /api/v1/users/by_email?email= — the account with this exact email, as
+  # its public profile, or null.
+  #
+  # Organizers adding a co-host by email see whether that person already has
+  # an account (and get the account, not a bare address). An exact-match
+  # lookup is still an "is this address registered?" oracle, so it is kept
+  # narrow: signed-in callers only, an exact address (no partial matching),
+  # active accounts only, nothing but the public profile back, and
+  # LOOKUPS_PER_HOUR per caller. Platform admins are not limited.
+  LOOKUPS_PER_HOUR = 30
 
+  def by_email
     email = User.normalize_value_for(:email, params[:email].to_s)
     return render_error("email is required") if email.blank?
 
-    user = User.find_by(email: email)
+    unless current_user.platform_admin?
+      key = "users:by_email:#{current_user.id}:hour"
+      used = Rails.cache.read(key).to_i
+      return render_error("too many lookups, please try again later", status: :too_many_requests) if used >= LOOKUPS_PER_HOUR
+      Rails.cache.write(key, used + 1, expires_in: 1.hour)
+    end
+
+    user = User.where(active: true).find_by(email: email)
     response.headers["Cache-Control"] = "private, no-store"
     return render json: "null" unless user
 

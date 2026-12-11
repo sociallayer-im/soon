@@ -130,6 +130,9 @@ class EventPolicy < ApplicationPolicy
   # who holds which role either.
   def manage_tickets? = private_track_access? && (owner?(record) || group_admin?(record.group) || event_co_host?(record, TICKET_ROLES))
   def manage_roles?   = manage_tickets?
+  # Registration form answers (and their CSV): the organizer side of the
+  # event — owner, group admins, hosts and co-hosts; not speakers.
+  def view_submissions? = owner?(record) || group_admin?(record.group) || event_co_host?(record, TICKET_ROLES)
 
   def view_activity_history?
     activity_history_categories.any?

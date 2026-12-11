@@ -144,9 +144,8 @@ class Api::V1::FormsController < Api::BaseController
     @event = Event.find(params[:event_id])
   end
 
-  # The event owner or a manager of its group.
+  # Owner, group admins, hosts and co-hosts (EventPolicy#view_submissions?).
   def form_manager?
-    @event.owner_id == current_user.id ||
-      current_user.memberships.exists?(group: @event.group, role: %w[manager owner])
+    EventPolicy.new(current_user, @event).view_submissions?
   end
 end

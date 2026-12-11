@@ -175,10 +175,32 @@ class Api::V1::UsersControllerTest < ActionDispatch::IntegrationTest
     assert_equal [newer_group.id, older_group.id], ids
   end
 
-  test "by_email requires platform admin" do
-    user = create_user
-    get "/api/v1/users/by_email", params: { email: user.email }, headers: auth_headers(user)
-    assert_response :forbidden
+  test "by_email is open to signed-in users, active accounts only, and rate limited" do
+    caller = create_user
+    target = create_user(nickname: "Found")
+    get "/api/v1/users/by_email", params: { email: target.email }, headers: auth_headers(caller)
+    assert_response :success
+    assert_equal target.id, json_response["id"]
+    assert_nil json_response["email"]
+
+    target.update_column(:active, false)
+    get "/api/v1/users/by_email", params: { email: target.email }, headers: auth_headers(caller)
+    assert_nil JSON.parse(response.body)
+
+    original = Rails.cache
+    Rails.cache = ActiveSupport::Cache::MemoryStore.new
+    begin
+      Api::V1::UsersController::LOOKUPS_PER_HOUR.times do
+        get "/api/v1/users/by_email", params: { email: "x@test.com" }, headers: auth_headers(caller)
+        assert_response :ok
+      end
+      get "/api/v1/users/by_email", params: { email: "x@test.com" }, headers: auth_headers(caller)
+      assert_response :too_many_requests
+      get "/api/v1/users/by_email", params: { email: "x@test.com" }, headers: auth_headers(create_user(admin: true))
+      assert_response :ok
+    ensure
+      Rails.cache = original
+    end
   end
 
   test "by_email requires authentication" do

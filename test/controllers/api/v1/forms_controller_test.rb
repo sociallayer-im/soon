@@ -485,4 +485,32 @@ class Api::V1::FormsControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_equal 1, json_response.size
   end
+
+  test "co-hosts can list and read submissions; speakers cannot" do
+    form = create_form
+    field = create_form_field(form: form)
+    @event.update_column(:form_id, form.id)
+    joiner = create_user
+    post "/api/v1/events/#{@event.id}/participants",
+      params: { form_answers: [{ field_id: field.id, value: "answer" }] },
+      headers: auth_headers(joiner)
+    cohost = create_user
+    speaker = create_user
+    @event.event_roles.create!(item_type: "User", item_id: cohost.id, role: "co_host")
+    @event.event_roles.create!(item_type: "User", item_id: speaker.id, role: "speaker")
+
+    get "/api/v1/events/#{@event.id}/form/submissions", headers: auth_headers(cohost)
+    assert_response :success
+    assert_equal 1, json_response.size
+    get "/api/v1/events/#{@event.id}/form/submission", params: { user_id: joiner.id }, headers: auth_headers(cohost)
+    assert_response :success
+
+    get "/api/v1/events/#{@event.id}/form/submissions", headers: auth_headers(speaker)
+    assert_response :forbidden
+
+    get "/api/v1/events/#{@event.id}", headers: auth_headers(cohost)
+    assert_equal true, json_response["can_view_submissions"]
+    get "/api/v1/events/#{@event.id}", headers: auth_headers(speaker)
+    assert_equal false, json_response["can_view_submissions"]
+  end
 end
