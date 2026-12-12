@@ -1,6 +1,7 @@
 require "test_helper"
 
 class Api::V1::EventRolesControllerTest < ActionDispatch::IntegrationTest
+  include ContentSafetyTestGateway
   test "index lists event roles" do
     owner = create_user
     cohost = create_user
