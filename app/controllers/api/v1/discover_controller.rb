@@ -21,7 +21,7 @@ class Api::V1::DiscoverController < Api::BaseController
                   .where.not("group_tags && ARRAY['hidden']::varchar[]")
                   .order(start_date: :desc).limit(50)
     events = Event.publicly_discoverable.list_columns
-                  .includes(:group, :place, :venue, :owner, :track, :event_roles, tickets: :payment_methods)
+                  .includes(:group, :place, { venue: :place }, :owner, :track, :event_roles, tickets: :payment_methods)
                   .with_track_access(nil).where(visibility: %w[normal open_registration], status: "published")
                   .where("events.end_time >= ?", Time.current).order(:start_time).limit(20)
 

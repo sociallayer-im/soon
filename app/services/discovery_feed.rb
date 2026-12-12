@@ -5,7 +5,7 @@ class DiscoveryFeed
   GROUP_POOL = 40
   # tickets/payment_methods: the cards' ticket_price / has_non_wechat_price
   # fields walk them for every event.
-  EVENT_ASSOCIATIONS = [:group, :place, :venue, :owner, :track, :event_roles, { tickets: :payment_methods }].freeze
+  EVENT_ASSOCIATIONS = [:group, :place, { venue: :place }, :owner, :track, :event_roles, { tickets: :payment_methods }].freeze
   class InvalidCursor < StandardError; end
 
   def initialize(user:, city: "上海")

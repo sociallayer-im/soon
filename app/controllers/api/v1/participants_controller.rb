@@ -59,7 +59,7 @@ class Api::V1::ParticipantsController < Api::BaseController
     registrations = current_user.participants.where.not(status: "cancelled")
     events = Event.where(id: registrations.select(:event_id)).with_track_access(current_user)
     scope = registrations.where(event_id: events.select(:id))
-                         .includes(event: [ :group, :place, :venue, :owner, :track, :event_roles, { tickets: :payment_methods } ])
+                         .includes(event: [ :group, :place, { venue: :place }, :owner, :track, :event_roles, { tickets: :payment_methods } ])
                          .order(Arel.sql("registered_at DESC NULLS LAST"), id: :desc)
     participants, meta = paginate(scope)
     render json: { data: participants.map { |participant| registration_payload(participant) }, meta: meta }
@@ -67,7 +67,7 @@ class Api::V1::ParticipantsController < Api::BaseController
 
   # GET /api/v1/registrations/:id
   def registration
-    participant = current_user.participants.includes(event: [ :group, :place, :venue, :owner, :track, :event_roles, { tickets: :payment_methods } ]).find(params[:id])
+    participant = current_user.participants.includes(event: [ :group, :place, { venue: :place }, :owner, :track, :event_roles, { tickets: :payment_methods } ]).find(params[:id])
     return render_not_found unless EventPolicy.new(current_user, participant.event).private_track_access?
 
     render json: registration_payload(participant, detail: true)
@@ -490,7 +490,7 @@ class Api::V1::ParticipantsController < Api::BaseController
   # speaker, ...), for the mini program's team admission list.
   def team_registrations
     scope = Event.team_for(current_user).visible_to(current_user).where(status: %w[published closed])
-                 .includes(:group, :place, :venue, :owner, :track, :event_roles, { tickets: :payment_methods })
+                 .includes(:group, :place, { venue: :place }, :owner, :track, :event_roles, { tickets: :payment_methods })
                  .order(start_time: :desc, id: :desc)
     render_collection scope, blueprint: EventBlueprint, event_team_ids: scope.pluck(:id).to_set, viewer_id: current_user.id
   end

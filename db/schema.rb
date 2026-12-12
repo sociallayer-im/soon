@@ -1309,13 +1309,18 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_13_100000) do
 
   create_table "places", id: :string, force: :cascade do |t|
     t.string "address"
+    t.string "amap_poi_id"
+    t.string "country_code"
     t.datetime "created_at", null: false
     t.jsonb "data", default: {}
     t.text "description"
+    t.string "google_place_id"
     t.decimal "latitude", precision: 10, scale: 6
     t.decimal "longitude", precision: 10, scale: 6
     t.string "name", null: false
     t.datetime "updated_at", null: false
+    t.index ["amap_poi_id"], name: "index_places_on_amap_poi_id"
+    t.index ["google_place_id"], name: "index_places_on_google_place_id"
     t.index ["name"], name: "index_places_on_name"
   end
 
