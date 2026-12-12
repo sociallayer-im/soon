@@ -89,6 +89,8 @@ class Group < ApplicationRecord
   # platform is paid, so it is not the group's own to change.
   validates :wechat_refund_fee_mode, inclusion: { in: %w[none organizer buyer] }
   validates :name, presence: true, uniqueness: true
+
+  before_save :draw_floor_plan, if: :will_save_change_to_floor_plan?
   include HandleName
 
   # Eager-loads the associations GroupBlueprint's :detail view walks; keep the
@@ -210,4 +212,19 @@ class Group < ApplicationRecord
     end
     membership
   end
+
+  # The floor plan's static layer as SVG, drawn on first use for plans saved
+  # before groups.floor_plan_svg existed.
+  def floor_plan_svg!
+    return nil if floor_plan.blank?
+    update_column(:floor_plan_svg, FloorPlan.render_svg(floor_plan)) if floor_plan_svg.blank?
+    floor_plan_svg
+  end
+
+  private
+
+  def draw_floor_plan
+    self.floor_plan_svg = floor_plan.present? ? FloorPlan.render_svg(floor_plan) : nil
+  end
+
 end

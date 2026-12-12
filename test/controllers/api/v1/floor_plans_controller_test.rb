@@ -66,6 +66,40 @@ class Api::V1::FloorPlansControllerTest < ActionDispatch::IntegrationTest
     delete "/api/v1/groups/#{@group.id}/floor_plan", headers: auth_headers(@owner)
     assert_response :no_content
     assert_nil @group.reload.floor_plan
+    assert_nil @group.floor_plan_svg
+  end
+
+  test "the static layer is a cached SVG; compact reads leave it out" do
+    @group.update!(floor_plan: FloorPlan.normalize(PLAN.merge(texts: [ { text: "<b>&", x: 1, y: 2, size: 3, rotate: 15 } ])))
+
+    get "/api/v1/groups/#{@group.id}/floor_plan", params: { compact: 1 }
+    assert_response :success
+    plan = json_response["floor_plan"]
+    assert_equal %w[height version width zones], plan.keys.sort
+    art_path = json_response["art_path"]
+    assert_match %r{\A/api/v1/groups/#{@group.id}/floor_plan/art\?v=\h{16}\z}, art_path
+
+    get art_path
+    assert_response :success
+    assert_equal "image/svg+xml", response.media_type
+    assert_equal "max-age=#{1.year.to_i}, public, immutable", response.headers["Cache-Control"]
+    assert_includes response.body, %(<path d="M0 0L10 0L10 10Z")
+    assert_includes response.body, "&lt;b&gt;&amp;</text>"
+    assert_includes response.body, %(transform="rotate(15 1 2)")
+    assert_not_includes response.body, "<b>"
+
+    get "/api/v1/groups/#{@group.id}/floor_plan/art", params: { v: "old" }
+    assert_equal "max-age=60, public", response.headers["Cache-Control"]
+
+    # A plan saved before the column existed is drawn on first read.
+    @group.update_column(:floor_plan_svg, nil)
+    get "/api/v1/groups/#{@group.id}/floor_plan"
+    assert_equal art_path, json_response["art_path"]
+    assert_equal "M0 0L10 0L10 10Z", json_response.dig("floor_plan", "art")
+    assert @group.reload.floor_plan_svg.present?
+
+    put "/api/v1/groups/#{@group.id}/floor_plan", params: { floor_plan: PLAN }, as: :json, headers: auth_headers(@owner)
+    assert_not_equal art_path, json_response["art_path"]
   end
 
   test "venues take bookable and floor_plan_zone" do

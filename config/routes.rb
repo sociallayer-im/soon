@@ -187,7 +187,9 @@ Rails.application.routes.draw do
           post :popup_city_review
         end
         get "deleted_event_history", to: "event_activities#deleted_events"
-        resource :floor_plan, only: %i[show update destroy]
+        resource :floor_plan, only: %i[show update destroy] do
+          get :art
+        end
         resources :community_projects, only: %i[index show create update] do
           member do
             post :hide
