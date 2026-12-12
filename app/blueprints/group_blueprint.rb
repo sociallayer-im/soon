@@ -115,6 +115,10 @@ class GroupBlueprint < Blueprinter::Base
     field :member_preview, if: ->(_field, _group, options) { options[:compact] } do |group, options|
       MembershipBlueprint.render_as_hash(group.memberships.active.includes(user: :teams).order(created_at: :asc, id: :asc).limit(5), member_group_ids: options[:member_group_ids])
     end
+    # The plan itself (tens of KB) is GET /groups/:id/floor_plan.
+    field :has_floor_plan do |group|
+      group.floor_plan.present?
+    end
 
     field :managers_count do |group|
       group.memberships.where(role: "manager").count
