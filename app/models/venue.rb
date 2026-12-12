@@ -10,6 +10,8 @@ class Venue < ApplicationRecord
   # soft-deleted venue (archived: true, invisible in the UI) kept blocking its
   # own name on recreate, and two groups could never both have a "Main Hall".
   validates :name, presence: true
+  validates :floor_plan_zone, format: { with: FloorPlan::ZONE_ID }, allow_nil: true
+  normalizes :floor_plan_zone, with: ->(zone) { zone.strip.presence }
   validates :capacity, numericality: { only_integer: true, greater_than: 0 }, allow_nil: true
   validates :end_date, comparison: { greater_than: :start_date }, if: -> { start_date.present? && end_date.present? }
 

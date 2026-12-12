@@ -1023,6 +1023,23 @@ class Api::V1::EventsControllerTest < ActionDispatch::IntegrationTest
     assert_match "venue does not belong", json_response["error"]
   end
 
+  test "a venue that is not bookable takes no new events, but events already there stay editable" do
+    owner = create_user
+    group = create_group(owner: owner)
+    lounge = create_venue(group: group, owner: owner, bookable: false)
+
+    post "/api/v1/events", params: {
+      event: { title: "X", start_time: 1.day.from_now, end_time: 1.day.from_now + 1.hour,
+               group_id: group.id, venue_id: lounge.id }
+    }, headers: auth_headers(owner)
+    assert_response :unprocessable_entity
+    assert_equal "venue cannot be booked", json_response["error"]
+
+    earlier = create_event(group: group, owner: owner, venue: lounge)
+    patch "/api/v1/events/#{earlier.id}", params: { event: { title: "Renamed" } }, headers: auth_headers(owner)
+    assert_response :success
+  end
+
   test "create allows a venue owned by a venue_union partner group" do
     owner = create_user
     group = create_group(owner: owner)

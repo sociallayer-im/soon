@@ -93,6 +93,10 @@ class GroupBlueprint < Blueprinter::Base
     # Source is active_venues (archived: false) but the key stays `venues` —
     # removed venues are soft-deleted and must not appear in any list.
     association :active_venues, blueprint: VenueBlueprint, name: :venues
+    # The plan itself (tens of KB) is GET /groups/:id/floor_plan.
+    field :has_floor_plan do |group|
+      group.floor_plan.present?
+    end
 
     # No roster here: muShenzhen's 375 memberships were 109 KB of a 118 KB group
     # page. Pages that list members fetch GET /groups/:id/memberships; the rest

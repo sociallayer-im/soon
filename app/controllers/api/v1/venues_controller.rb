@@ -90,7 +90,7 @@ class Api::V1::VenuesController < Api::BaseController
 
   def venue_params
     params.require(:venue).permit(:name, :capacity, :website, :about, :featured_image_url,
-      :place_id, :require_approval, :group_id, :start_date, :end_date,
+      :place_id, :require_approval, :group_id, :start_date, :end_date, :bookable, :floor_plan_zone,
       amenities: [], tags: [], image_urls: [], track_ids: [])
   end
 end
