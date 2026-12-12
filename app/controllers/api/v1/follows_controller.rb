@@ -88,7 +88,7 @@ class Api::V1::FollowsController < Api::BaseController
     return [] if author_ids.empty?
 
     comments = Comment.visible.includes(:user).where(comment_type: "recommendation", item_type: "Event", user_id: author_ids).order(created_at: :desc).limit(40)
-    events = Event.includes(:group, :place, :venue, :owner, :track, tickets: :payment_methods).where(id: comments.map(&:item_id), status: "published").with_track_access(current_user).index_by(&:id)
+    events = Event.includes(:group, :place, { venue: :place }, :owner, :track, tickets: :payment_methods).where(id: comments.map(&:item_id), status: "published").with_track_access(current_user).index_by(&:id)
     comments.filter_map do |comment|
       event = events[comment.item_id]
       next unless event
@@ -112,7 +112,7 @@ class Api::V1::FollowsController < Api::BaseController
     events = events.where(city: city) if city
     participants = Participant.confirmed_public.where(user_id: user_ids, event_id: events.select(:id)).includes(:user)
     participants.group_by(&:event_id).filter_map do |event_id, rows|
-      event = Event.includes(:group, :place, :venue, :owner, :track, tickets: :payment_methods).find_by(id: event_id)
+      event = Event.includes(:group, :place, { venue: :place }, :owner, :track, tickets: :payment_methods).find_by(id: event_id)
       next unless event
 
       actors = rows.map { |participant| JSON.parse(UserBlueprint.render(participant.user, view: :profile)) }

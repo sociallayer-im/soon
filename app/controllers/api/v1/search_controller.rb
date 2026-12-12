@@ -118,7 +118,7 @@ class Api::V1::SearchController < Api::BaseController
     case type
     when "event"
       page = search.events(event_scope, limit: limit, offset: offset)
-      records = ordered(Event.list_columns.includes(:group, :place, :venue, :owner, :track, tickets: :payment_methods), page.ids)
+      records = ordered(Event.list_columns.includes(:group, :place, { venue: :place }, :owner, :track, tickets: :payment_methods), page.ids)
       [ EventBlueprint.render_as_hash(records, recurring_counts: page.extras, **personalization_options), page.total,
         { upcoming: page.upcoming, ended: page.ended } ]
     when "group"

@@ -32,12 +32,12 @@ class Api::V1::EventsController < Api::BaseController
     cache_when_anonymous!(max_age: 30)
     if params[:view] == "schedule"
       scope = Event.select(*SCHEDULE_COLUMNS.map { |c| Event.arel_table[c] })
-                   .includes(:place, :venue, :owner, :track).visible_to(current_user)
+                   .includes(:place, { venue: :place }, :owner, :track).visible_to(current_user)
       return render_collection apply_filters(scope).with_track_access(current_user),
         blueprint: ScheduleEventBlueprint, **personalization_options
     end
 
-    scope = Event.list_columns.includes(:group, :place, :venue, :owner, :track, tickets: :payment_methods).visible_to(current_user)
+    scope = Event.list_columns.includes(:group, :place, { venue: :place }, :owner, :track, tickets: :payment_methods).visible_to(current_user)
     scope = apply_filters(scope).with_track_access(current_user)
     render_collection scope, blueprint: EventBlueprint, **personalization_options
   end
@@ -96,7 +96,7 @@ class Api::V1::EventsController < Api::BaseController
     # without this an event with 60 attendees took 68 queries.
     ActiveRecord::Associations::Preloader.new(
       records: [ @event ],
-      associations: [ :group, :place, :venue, :owner, :track, :event_roles,
+      associations: [ :group, :place, { venue: :place }, :owner, :track, :event_roles,
                       { participants: :user }, { tickets: :payment_methods } ]
     ).call
     render json: EventBlueprint.render(@event, view: :extended, **show_options)
@@ -178,7 +178,7 @@ class Api::V1::EventsController < Api::BaseController
   # caller manages (the dashboard inbox).
   def pending_approval
     managed = current_user.memberships.where(role: %w[manager owner]).select(:group_id)
-    scope = Event.list_columns.includes(:group, :place, :venue, :owner, :track, tickets: :payment_methods)
+    scope = Event.list_columns.includes(:group, :place, { venue: :place }, :owner, :track, tickets: :payment_methods)
                  .where(status: "pending", group_id: managed).order(:start_time)
     # An event that ended while it waited can no longer be usefully approved.
     scope = scope.where("events.end_time > ?", Time.current)

@@ -52,7 +52,7 @@ class Api::V1::ParticipantsController < Api::BaseController
     registrations = current_user.participants.where.not(status: "cancelled")
     events = Event.where(id: registrations.select(:event_id)).with_track_access(current_user)
     scope = registrations.where(event_id: events.select(:id))
-                         .includes(event: [ :group, :place, :venue, :owner, :track, { tickets: :payment_methods } ])
+                         .includes(event: [ :group, :place, { venue: :place }, :owner, :track, { tickets: :payment_methods } ])
                          .order(Arel.sql("registered_at DESC NULLS LAST"), id: :desc)
     participants, meta = paginate(scope)
     render json: { data: participants.map { |participant| registration_payload(participant) }, meta: meta }
@@ -60,7 +60,7 @@ class Api::V1::ParticipantsController < Api::BaseController
 
   # GET /api/v1/registrations/:id
   def registration
-    participant = current_user.participants.includes(event: [ :group, :place, :venue, :owner, :track, { tickets: :payment_methods } ]).find(params[:id])
+    participant = current_user.participants.includes(event: [ :group, :place, { venue: :place }, :owner, :track, { tickets: :payment_methods } ]).find(params[:id])
     return render_not_found unless EventPolicy.new(current_user, participant.event).private_track_access?
 
     render json: registration_payload(participant, detail: true)

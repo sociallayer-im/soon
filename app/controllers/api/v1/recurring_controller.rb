@@ -23,7 +23,7 @@ class Api::V1::RecurringController < Api::BaseController
     # venue, owner, track, ticket prices) — preload them, or a 100-event series
     # is ~500 queries.
     events = recurring.events.list_columns
-      .includes(:group, :place, :venue, :owner, :track, tickets: :payment_methods)
+      .includes(:group, :place, { venue: :place }, :owner, :track, tickets: :payment_methods)
       .visible_to(current_user).with_track_access(current_user).order(:start_time)
     return render_not_found if events.empty? && recurring.events.where(track_id: Track.private_tracks.select(:id)).exists?
 

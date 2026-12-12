@@ -4,6 +4,11 @@ class Event < ApplicationRecord
   belongs_to :place, optional: true
   belongs_to :track, optional: true
   belongs_to :venue, optional: true
+
+  # Where the event is, for the address and map links: its own place, else its venue's.
+  def map_place
+    place || venue&.place
+  end
   belongs_to :recurring, optional: true
   belongs_to :form, optional: true
   has_many :participants, dependent: :destroy

@@ -57,6 +57,8 @@ class EventBlueprint < Blueprinter::Base
   association :group, blueprint: GroupBlueprint
   association :place, blueprint: PlaceBlueprint
   association :venue, blueprint: VenueRefBlueprint
+  # The place to show and open in a map: the event's own, else its venue's.
+  field(:map_place) { |event| event.map_place&.map_ref }
   association :owner, blueprint: UserBlueprint
   association :track, blueprint: TrackRefBlueprint
 

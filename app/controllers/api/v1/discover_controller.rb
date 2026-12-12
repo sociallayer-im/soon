@@ -53,7 +53,7 @@ class Api::V1::DiscoverController < Api::BaseController
 
   # Published events anyone may see, preloaded for EventBlueprint's list view.
   def public_events
-    Event.list_columns.includes(:group, :place, :venue, :owner, :track, tickets: :payment_methods)
+    Event.list_columns.includes(:group, :place, { venue: :place }, :owner, :track, tickets: :payment_methods)
          .with_track_access(nil).where(visibility: %w[normal open_registration], status: "published")
   end
 end

@@ -24,6 +24,9 @@ class ScheduleEventBlueprint < Blueprinter::Base
     }
   end
 
+  # The place to show and open in a map: the event's own, else its venue's.
+  field(:map_place) { |event| event.map_place&.map_ref }
+
   # Viewer flags, as on EventBlueprint (see Api::BaseController#personalization_options).
   field :is_attending, if: ->(_n, _o, options) { options.key?(:attending_ids) } do |event, options|
     options[:attending_ids].include?(event.id)

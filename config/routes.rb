@@ -259,6 +259,7 @@ Rails.application.routes.draw do
       resources :places,   only: %i[index show create] do
         collection do
           get :search
+          get :lookup
         end
       end
       resources :venues,   only: %i[index show create update destroy] do
