@@ -53,6 +53,41 @@ module FloorPlan
     }
   end
 
+  CJK_FONT = "'PingFang SC','Noto Sans CJK SC','Microsoft YaHei',sans-serif"
+  LATIN_FONT = "'DIN Alternate','Barlow Semi Condensed','Arial Narrow',Arial,sans-serif"
+
+  # The static layer — line art, shapes and labels, transparent elsewhere —
+  # as an SVG document. Pages show it as an image over the tinted zones, so
+  # it is fetched once and cached rather than sent inside every page. Only
+  # normalized plans come here: numbers are numbers, art is path data, and
+  # text is escaped.
+  def render_svg(plan)
+    h = ->(v) { ERB::Util.html_escape(v.to_s) }
+    f = ->(v) { v.is_a?(Float) && v == v.round ? v.round.to_s : v.to_s }
+    pts = ->(list) { list.map { |x, y| "#{f[x]},#{f[y]}" }.join(" ") }
+    out = +%(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 #{f[plan["width"]]} #{f[plan["height"]]}" ) +
+          %(width="#{f[plan["width"]]}" height="#{f[plan["height"]]}">)
+    out << %(<path d="#{h[plan["art"]]}" fill="#111" fill-rule="evenodd"/>) if plan["art"].present?
+    Array(plan["quads"]).each { |q| out << %(<polygon points="#{pts[q]}" fill="none" stroke="#111" stroke-width="1.3"/>) }
+    Array(plan["circles"]).each do |c|
+      out << %(<circle cx="#{f[c["cx"]]}" cy="#{f[c["cy"]]}" r="#{f[c["r"]]}" fill="none" stroke="#111" stroke-width="1.3") <<
+             (c["dashed"] ? %( stroke-dasharray="4 4"/>) : "/>")
+    end
+    Array(plan["texts"]).each do |t|
+      x, y = f[t["x"]], f[t["y"]]
+      attrs = %(x="#{x}" y="#{y}" font-size="#{f[t["size"]]}" font-family="#{h[t["cjk"] ? CJK_FONT : LATIN_FONT]}" font-weight="#{t["cjk"] ? 500 : 600}")
+      attrs << %( textLength="#{f[t["length"]]}" lengthAdjust="spacingAndGlyphs") if t["length"].to_f.positive?
+      attrs << %( transform="rotate(#{f[t["rotate"]]} #{x} #{y})") if t["rotate"].to_f.nonzero?
+      attrs << (t["outline"] ? %( fill="none" stroke="#111" stroke-width="1.2") : %( fill="#111"))
+      out << "<text #{attrs}>#{h[t["text"]]}</text>"
+    end
+    out << "</svg>"
+  end
+
+  def digest(svg)
+    Digest::SHA256.hexdigest(svg)[0, 16]
+  end
+
   def zone_ids(plan)
     Array(plan && plan["zones"]).map { _1["id"] }
   end
