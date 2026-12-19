@@ -3,7 +3,6 @@ class Api::V1::EventDiscussionsController < Api::BaseController
   include IdempotentCreation
   include DiscussionGate
   include DiscussionRateLimit
-  before_action :require_discussion_enabled!
   skip_before_action :authenticate!, only: :index
   before_action :authenticate_optional!, only: :index
   before_action :set_event
@@ -49,9 +48,21 @@ class Api::V1::EventDiscussionsController < Api::BaseController
 
   private
 
+  # The event is found and authorized first, so a closed discussion never
+  # confirms that a private event exists. A closed one then answers with a
+  # code the mini program can tell apart from a missing event or a failure
+  # (surf-mini#4): either switch off — the deployment's or the group's — means
+  # the event has no discussion.
   def set_event
     @event = Event.find(params[:event_id])
     authorize @event, :show?
-    require_group_discussion!(@event.group)
+    return if self.class.discussion_open?(@event)
+
+    render json: { error: mini_program_text("活动讨论未开启"), code: "EVENT_DISCUSSION_DISABLED", discussion_enabled: false },
+      status: :not_found
+  end
+
+  def self.discussion_open?(event)
+    ENV["DISCUSSION_ENABLED"] == "true" && !!event.group&.discussion_enabled?
   end
 end

@@ -87,4 +87,39 @@ class Api::V1::EventDiscussionsControllerTest < ActionDispatch::IntegrationTest
     get "/api/v1/events/#{@event.id}/discussion"
     assert_response :not_found
   end
+
+  # surf-mini#4: open-and-empty, closed, missing and private are four answers.
+  test "an open empty discussion, a closed one, a missing event and a private event answer differently" do
+    get "/api/v1/events/#{@event.id}/discussion", params: {sort: "newest", cursor: "start"}
+    assert_response :success
+    assert_empty json_response.fetch("data")
+
+    get "/api/v1/events/#{@event.id}"
+    assert_equal true, json_response["discussion_enabled"]
+
+    @group.update!(discussion_enabled: false)
+    get "/api/v1/events/#{@event.id}/discussion"
+    assert_response :not_found
+    assert_equal "EVENT_DISCUSSION_DISABLED", json_response["code"]
+    assert_equal false, json_response["discussion_enabled"]
+    post "/api/v1/events/#{@event.id}/discussion", params: {discussion: {content: "关闭后"}}, headers: auth_headers(@owner), as: :json
+    assert_equal "EVENT_DISCUSSION_DISABLED", json_response["code"]
+    get "/api/v1/events/#{@event.id}"
+    assert_equal false, json_response["discussion_enabled"]
+
+    @group.update!(discussion_enabled: true)
+    ENV["DISCUSSION_ENABLED"] = "false"
+    get "/api/v1/events/#{@event.id}/discussion"
+    assert_equal "EVENT_DISCUSSION_DISABLED", json_response["code"]
+    ENV["DISCUSSION_ENABLED"] = "true"
+
+    get "/api/v1/events/nope404/discussion"
+    assert_response :not_found
+    assert_nil json_response["code"]
+
+    draft = create_event(group: @group, owner: @owner, status: "draft")
+    @group.update!(discussion_enabled: false)
+    get "/api/v1/events/#{draft.id}/discussion"
+    refute_equal "EVENT_DISCUSSION_DISABLED", json_response["code"]
+  end
 end

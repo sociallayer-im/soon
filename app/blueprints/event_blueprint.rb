@@ -70,6 +70,10 @@ class EventBlueprint < Blueprinter::Base
   end
 
   view :extended do
+    # Whether the event has a 大家说 board at all (surf-mini#4).
+    field :discussion_enabled do |event|
+      Api::V1::EventDiscussionsController.discussion_open?(event)
+    end
     field :can_manage_orders do |_event, options|
       !!options[:can_manage_orders]
     end
