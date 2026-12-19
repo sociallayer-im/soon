@@ -175,6 +175,17 @@ class Group < ApplicationRecord
   # Raises ActiveRecord::RecordInvalid on failure (e.g. an invalid role) instead
   # of silently returning a membership whose write didn't actually persist —
   # every caller must be able to trust that a returned membership is saved.
+  # events_count is what an anonymous visitor finds in the group's event list
+  # (Event.visible_to(nil)), so the directory and the list agree and private,
+  # draft or cancelled events are never revealed by the number. Event keeps it
+  # current from its save/destroy hooks; nothing writes events in bulk.
+  def self.refresh_events_count!(group_id)
+    return if group_id.blank?
+
+    count = Event.unscoped { Event.visible_to(nil).where(group_id: group_id).count }
+    unscoped.where(id: group_id).update_all(events_count: count)
+  end
+
   # memberships_count is maintained by Membership's counter_cache, not here.
   # Grants permanent membership, so it also clears any expires_at left over
   # from a prior membership_card purchase — a manager grant or a permanent
