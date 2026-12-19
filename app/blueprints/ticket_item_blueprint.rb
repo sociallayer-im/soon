@@ -31,11 +31,17 @@ class TicketItemBlueprint < Blueprinter::Base
       item.refund_requests.sort_by(&:created_at).reverse.map { |request| JSON.parse(RefundRequestBlueprint.render(request, viewer: options[:viewer])) }
     end
   end
-  view :buyer_detail do
+  # A buyer's own order: enough to show and resume it (surf-mini#3).
+  view :buyer_order do
     include_view :refund_application
     include_view :with_profile
     fields :payment_provider, :paid_at
     association :ticket, blueprint: TicketRefBlueprint
+  end
+
+  # …and its refunds, which the buyer asks for with include_refunds.
+  view :buyer_detail do
+    include_view :buyer_order
     field :refunds do |item|
       item.refunds.sort_by(&:created_at).map { |refund| refund.slice(:id, :amount, :currency, :status, :full_refund, :created_at) }
     end

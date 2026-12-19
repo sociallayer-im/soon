@@ -232,7 +232,7 @@ class Api::V1::AuthController < Api::BaseController
     code = params[:js_code].to_s.strip
     return render_error("js_code is required") if code.blank?
 
-    identity = WechatMiniprogramAuth.identity(code)
+    identity = WechatMiniprogramAuth.identity(code, appid: wechat_miniprogram_appid)
     user = WechatMiniprogramIdentity.resolve!(**identity, profile: {
       nickname: params[:wechat_nickname].presence, image_url: params[:wechat_avatar_url].presence
     })
@@ -242,6 +242,8 @@ class Api::V1::AuthController < Api::BaseController
     render json: { error: "WeChat sign-in is not configured or temporarily unavailable", code: "WECHAT_UNAVAILABLE" }, status: :service_unavailable
   rescue WechatMiniprogramAuth::InvalidCode, ActiveRecord::RecordNotUnique
     render json: { error: "WeChat login code expired or invalid. Please try again.", code: "WECHAT_INVALID_CODE" }, status: :unauthorized
+  rescue WechatMiniprogramApps::NotConfigured
+    render_wechat_app_not_configured
   end
 
   # Any authenticated account can prove control of a number with a fresh
@@ -250,7 +252,7 @@ class Api::V1::AuthController < Api::BaseController
     return render json: UserBlueprint.render(current_user, view: :self) if current_user.phone.present?
     code = params[:phone_code].to_s.strip
     return render_error("请先授权微信手机号") if code.blank?
-    phone = WechatMiniprogramPhone.phone_number(code)
+    phone = WechatMiniprogramPhone.phone_number(code, appid: wechat_miniprogram_appid)
     if (existing = User.find_by(phone: phone))
       linked = VerifiedPhoneAccountLinker.call(from: current_user, into: existing)
       return render_token(linked, merged: true)
@@ -264,6 +266,8 @@ class Api::V1::AuthController < Api::BaseController
     render_error("微信手机号服务暂不可用，请稍后重试或使用短信验证", status: :service_unavailable)
   rescue VerifiedPhoneAccountLinker::Conflict => e
     render_error(e.message)
+  rescue WechatMiniprogramApps::NotConfigured
+    render_wechat_app_not_configured
   end
 
   def soda_oauth_config
@@ -391,6 +395,20 @@ class Api::V1::AuthController < Api::BaseController
     render json: UserBlueprint.render(current_user, view: :self)
   end
 
+
+  # Which mini program the request comes from (WechatMiniprogramApps.for_request).
+  private def wechat_miniprogram_appid
+    WechatMiniprogramApps.for_request(params[:appid], request.referer)
+  end
+
+  # An app this server holds no secret for cannot sign anyone in.
+  private def render_wechat_app_not_configured
+    if WechatMiniprogramApps.secrets.empty?
+      render json: { error: "WeChat sign-in is not configured or temporarily unavailable", code: "WECHAT_UNAVAILABLE" }, status: :service_unavailable
+    else
+      render json: { error: "该小程序未开通登录", code: "WECHAT_APP_NOT_CONFIGURED" }, status: :forbidden
+    end
+  end
   private
 
   def next_token_ok?

@@ -24,7 +24,14 @@ class VerifiedPhoneAccountLinker
       carry["data"] = from.data.to_h.merge(into.data.to_h)
       carry["social_links"] = from.social_links.to_h.merge(into.social_links.to_h)
       # Never silently discard or transfer platform administration rights.
-      raise Conflict, "管理员账号请联系管理员处理关联" if from.permissions.present?
+      raise Conflict, "管理员账号请联系管理员处理关联" if from.permissions.present? || from.admin?
+      # One mini-program sign-in per app: each OpenID of `from` must survive the
+      # merge, or signing into that app again would make a new account. Two
+      # different OpenIDs in one app are two WeChat users, not one person.
+      theirs = into.wechat_miniprogram_identities.pluck(:appid, :openid).to_h
+      if from.wechat_miniprogram_identities.pluck(:appid, :openid).any? { |appid, openid| theirs[appid].present? && theirs[appid] != openid }
+        raise Conflict, "该手机号账号已绑定其他登录身份，请使用原账号登录后处理关联"
+      end
       # Conflicts were refused above, so the phone account keeps whatever both
       # hold; `carry` then fills in what only `from` had.
       UserMerger.call(from: from, into: into, name: :into,

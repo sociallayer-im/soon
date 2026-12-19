@@ -904,8 +904,9 @@ class Api::V1::TicketsController < Api::BaseController
       # Your own orders always carry the ticket's title and the payment
       # provider: resuming a pending order needs both even after its ticket
       # was taken off sale (surf-mini#3), and nothing in them is anyone
-      # else's. include_refunds is kept for older clients but no longer needed.
-      view = manager ? :order_detail : :buyer_detail
+      # else's. Refunds still come only with include_refunds.
+      include_refunds = ActiveModel::Type::Boolean.new.cast(params[:include_refunds])
+      view = manager ? :order_detail : (include_refunds ? :buyer_detail : :buyer_order)
       own_items = items.includes(:user, :participant, :refunds, :refund_requests, :ticket, refunds: :requested_by,
         ticketing_activities: :actor, event: :group)
       own_items = own_items.order(created_at: :desc, id: :desc)
@@ -1017,7 +1018,11 @@ class Api::V1::TicketsController < Api::BaseController
 
   # The miniprogram merchant issues wechat_mini_openid. Every other app id
   # still pays with the official-account openid.
+  # A mini-program sign-in records its OpenID per AppID, which is exactly what
+  # a merchant bound to that AppID needs.
   def wechat_payer_openid(setting)
+    mapped = current_user.wechat_miniprogram_identities.find_by(appid: setting.app_id)&.openid if setting.app_id.present?
+    return mapped if mapped.present?
     if setting.app_id.present? && setting.app_id == ENV["WECHAT_MINI_APPID"]
       current_user.wechat_mini_openid
     else
