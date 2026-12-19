@@ -27,6 +27,13 @@ class SurfGroupVisibilityTest < ActionDispatch::IntegrationTest
     get "/api/v1/groups/directory"
     assert_response :success
     assert_empty json_response.fetch("data")
+    ENV["SURF_GROUP_IDS"] = "*"
+    get "/api/v1/groups/directory"
+    assert_response :success
+    assert_equal [allowed.id, hidden.id].sort, json_response.fetch("data").pluck("id").sort
+    get "/api/v1/events/#{hidden_event.id}", headers: auth_headers(owner)
+    assert_response :success
+    host! "surf.soda.fan"
     host! "sola.day"
     get "/api/v1/groups/#{hidden.id}", headers: auth_headers(owner)
     assert_response :success
