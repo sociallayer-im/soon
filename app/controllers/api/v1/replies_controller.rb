@@ -1,5 +1,6 @@
 class Api::V1::RepliesController < Api::BaseController
   include ContentSafetyGate
+  include IdempotentCreation
   include DiscussionRateLimit
   include DiscussionGate
   include FlagActions

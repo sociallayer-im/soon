@@ -209,4 +209,35 @@ class Api::V1::SiteNotificationsTest < ActionDispatch::IntegrationTest
     assert_equal 1, updates.unread.count
   end
 
+
+  # surf-mini#8: a reply retried after a lost response is one reply and one
+  # notice; a notice stops quoting a post the receiver can no longer open.
+  test "a retried reply notifies once and a deleted post is no longer quoted" do
+    previous = ENV["DISCUSSION_ENABLED"]
+    ENV["DISCUSSION_ENABLED"] = "true"
+    @group.update!(discussion_enabled: true)
+    category = create_category(group: @group)
+    topic = create_topic(category: category, user: @guest, title: "我的私房菜", event: @event)
+    body = {reply: {content: "来了", content_type: "text"}, idempotency_key: "reply-retry-000001"}
+    2.times do
+      post "/api/v1/topics/#{topic.id}/replies", params: body, headers: auth_headers(@manager), as: :json
+      assert_response :created
+    end
+    assert_equal 1, topic.replies.count
+    assert_equal 1, Activity.for_receiver(@guest).where(action: "surf/reply").count
+
+    get "/api/v1/activities", headers: auth_headers(@guest)
+    notice = json_response["data"].find { |n| n["action"] == "surf/reply" }
+    assert_includes notice["content"], "我的私房菜"
+    assert_equal "post-detail", notice.dig("target", "page")
+
+    topic.soft_delete!(by: @guest)
+    get "/api/v1/activities", headers: auth_headers(@guest)
+    notice = json_response["data"].find { |n| n["action"] == "surf/reply" }
+    assert_nil notice["target"]
+    assert_equal ActivityBlueprint::WITHHELD, notice["content"]
+    assert_nil notice.dig("payload", "body")
+  ensure
+    ENV["DISCUSSION_ENABLED"] = previous
+  end
 end

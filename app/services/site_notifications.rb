@@ -237,7 +237,7 @@ class SiteNotifications
     when Campaign
       return {page: "campaign-detail", id: item.id} if CampaignPolicy.new(user, item).show?
     when Topic
-      return {page: "post-detail", id: item.id} if TopicPolicy.new(user, item).show?
+      return {page: "post-detail", id: item.id} if !item.deleted_at && TopicPolicy.new(user, item).show?
     when Participant
       return {page: "event-detail", id: item.event_id} if EventPolicy.new(user, item.event).show?
     when Membership
