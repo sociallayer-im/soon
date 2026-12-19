@@ -23,7 +23,8 @@ class Api::V1::EventDiscussionsController < Api::BaseController
     attrs = params.require(:discussion).permit(:title, :content, :image_url, :sync_to_community)
     return unless safe_text_submission?(attrs, scene: 3)
     return render_error("请输入分享内容") if attrs[:content].blank?
-    syncing = ActiveModel::Type::Boolean.new.cast(attrs[:sync_to_community])
+    # Absent means not synced; nil would hit the column's NOT NULL as a 500.
+    syncing = ActiveModel::Type::Boolean.new.cast(attrs[:sync_to_community]) == true
     if syncing && !(@event.status == "published" && %w[normal open_registration].include?(@event.visibility))
       return render_error("只有公开且已发布的活动可以同步到社区")
     end
