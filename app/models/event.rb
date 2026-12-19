@@ -21,6 +21,13 @@ class Event < ApplicationRecord
     joins(:group).where(moderated_at: nil, groups: {active: true, review_status: "approved"})
       .where(status: "published", visibility: %w[normal open_registration])
   }
+  # A public listing (calendar, "all cities"): the same public events, plus
+  # those whose registration has closed, which a city or group list already
+  # shows — the mini program labels them 报名已截止.
+  scope :publicly_listed, -> {
+    joins(:group).where(moderated_at: nil, groups: {active: true, review_status: "approved"})
+      .where(status: %w[published closed], visibility: %w[normal open_registration])
+  }
   belongs_to :group, inverse_of: :events
   belongs_to :owner, class_name: "User"
   belongs_to :place, optional: true

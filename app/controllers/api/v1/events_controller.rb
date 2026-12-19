@@ -283,7 +283,7 @@ class Api::V1::EventsController < Api::BaseController
   end
 
   def apply_filters(scope)
-    scope = scope.merge(Event.publicly_discoverable) if ActiveModel::Type::Boolean.new.cast(params[:browse_all])
+    scope = scope.merge(Event.publicly_listed) if ActiveModel::Type::Boolean.new.cast(params[:browse_all])
     if params[:group_id].present?
       @filter_group ||= Group.resolve!(params[:group_id])
       scope = scope.where(group_id: @filter_group.event_group_ids)
