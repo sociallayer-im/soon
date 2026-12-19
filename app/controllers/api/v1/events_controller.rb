@@ -297,8 +297,16 @@ class Api::V1::EventsController < Api::BaseController
     if params[:group_id].present?
       @filter_group ||= Group.resolve!(params[:group_id])
       scope = scope.where(group_id: @filter_group.event_group_ids)
-      # Group browsing and schedules omit unlisted events even for managers.
-      scope = scope.where("events.visibility IS DISTINCT FROM ?", "unlisted")
+      # Group browsing and schedules omit unlisted events, even for managers,
+      # except in the managers' own Private tab (visibility=unlisted), which
+      # lists only them. Anyone else asking gets the ordinary listing.
+      unlisted = params[:visibility] == "unlisted" && current_user &&
+        GroupPolicy.new(current_user, @filter_group).manage?
+      scope = if unlisted
+        scope.where(visibility: "unlisted")
+      else
+        scope.where("events.visibility IS DISTINCT FROM ?", "unlisted")
+      end
     elsif current_user && params[:owner_id].blank? && params[:attendee_id].blank? && params[:role_name].blank?
       # No group/user filter: an authenticated caller browses their own groups
       # (the pre-existing "my events" behavior); anonymous callers see all
@@ -316,7 +324,17 @@ class Api::V1::EventsController < Api::BaseController
     # visible_to (applied above, in #index) already limits pending events to
     # their owner or the group's managers/owner — nothing extra to gate here.
     when "pending"  then scope.where(status: "pending").order(:start_time)
-    else scope.order(:start_time)
+    else
+      # The Private tab shows every unlisted event at once: upcoming ones
+      # first, soonest first, then those that have ended, latest first.
+      if unlisted
+        scope.order(Arel.sql(Event.sanitize_sql_array([
+          "CASE WHEN events.end_time >= ? THEN 0 ELSE 1 END, " \
+          "CASE WHEN events.end_time >= ? THEN events.start_time END ASC, events.start_time DESC", now, now
+        ])))
+      else
+        scope.order(:start_time)
+      end
     end
 
     # Profile-page tabs: events a user hosts / attends (public visibility rules
