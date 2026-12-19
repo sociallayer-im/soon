@@ -74,7 +74,15 @@ class Api::V1::CampaignsController < Api::BaseController
     Campaign.transaction do
       # Serialize edits so two replacements cannot mix their association rows.
       Campaign.where(id: @campaign.id).lock.load if @campaign.persisted?
-      ids = campaign_params.key?(:event_ids) ? campaign_params[:event_ids].uniq : @campaign.event_ids
+      # Without event_ids or positions the edit keeps the events in their
+      # saved order (surf-mini#3); event_ids alone is unordered.
+      ids = if campaign_params.key?(:event_ids)
+        campaign_params[:event_ids].uniq
+      elsif @campaign.persisted?
+        @campaign.campaign_events.order(:position).pluck(:event_id)
+      else
+        []
+      end
       if params[:campaign].key?(:positions)
         positions = params[:campaign][:positions]
         invalid!("positions must contain every associated event ID exactly once") unless positions.is_a?(Array) && positions.all? { |id| id.is_a?(String) } && positions.size == ids.size && positions.uniq.size == positions.size && positions.sort == ids.sort
@@ -87,7 +95,9 @@ class Api::V1::CampaignsController < Api::BaseController
       # Linking a public event never grants permission to edit it. Hidden
       # events may only be selected by an editor, and cannot be published here.
       events.each do |event|
-        public_event = event.status == "published" && %w[normal open_registration].include?(event.visibility)
+        # Registration closing does not make an event private: it stays in
+        # public lists (closed), so it may stay in a published campaign.
+        public_event = %w[published closed].include?(event.status) && %w[normal open_registration].include?(event.visibility)
         invalid!("published campaigns may only include public published events") if @campaign.status == "published" && !public_event
         invalid!("event is not available") unless public_event || EventPolicy.new(current_user, event).update?
       end

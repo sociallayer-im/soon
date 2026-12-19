@@ -163,4 +163,22 @@ class Api::V1::CampaignsControllerTest < ActionDispatch::IntegrationTest
     assert_equal [@event.id], Campaign.find(id).positions
   end
 
+
+  # surf-mini#3: editing only the introduction keeps every event in its saved
+  # order, including one whose registration has since closed.
+  test "an introduction-only edit keeps the events and their order" do
+    events = 4.times.map { create_event(group: @group, owner: @owner, status: "published", visibility: "normal") }
+    order = [events[2], events[0], @event, events[3], events[1]].map(&:id)
+    create_campaign(event_ids: order, positions: order)
+    assert_response :created
+    id = json_response["id"]
+    events[3].update!(status: "closed")
+
+    patch "/api/v1/campaigns/#{id}", params: {campaign: {introduction: "只改简介"}}, headers: auth_headers(@owner), as: :json
+    assert_response :success
+    campaign = Campaign.find(id)
+    assert_equal "只改简介", campaign.introduction
+    assert_equal order, campaign.campaign_events.order(:position).pluck(:event_id)
+    assert_equal order, campaign.positions
+  end
 end

@@ -898,15 +898,16 @@ class Api::V1::TicketsController < Api::BaseController
     items = items.where(status: params[:status]) if params[:status].present?
 
     manager = event_manager?(params[:event_id])
-    # include_refunds: the mini program's buyer screen shows refunds and the
-    # refund-application state of each order.
-    buyer_detail = ActiveModel::Type::Boolean.new.cast(params[:include_refunds])
     paged = params[:page].present? || params[:limit].present?
 
     if (mine || params[:profile_handle].present?) && user.id == current_user.id
-      view = manager ? :order_detail : (buyer_detail ? :buyer_detail : :with_profile)
-      own_items = items.includes(:user, :participant, :refunds, :refund_requests, event: :group)
-      own_items = own_items.includes(:ticket, refunds: :requested_by, ticketing_activities: :actor) if manager || buyer_detail
+      # Your own orders always carry the ticket's title and the payment
+      # provider: resuming a pending order needs both even after its ticket
+      # was taken off sale (surf-mini#3), and nothing in them is anyone
+      # else's. include_refunds is kept for older clients but no longer needed.
+      view = manager ? :order_detail : :buyer_detail
+      own_items = items.includes(:user, :participant, :refunds, :refund_requests, :ticket, refunds: :requested_by,
+        ticketing_activities: :actor, event: :group)
       own_items = own_items.order(created_at: :desc, id: :desc)
       row = ->(item) {
         TicketItemBlueprint.render_as_hash(item, view: view, viewer: current_user).merge(
