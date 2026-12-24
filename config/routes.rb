@@ -77,6 +77,7 @@ Rails.application.routes.draw do
       post "groups/:id/resubmit", to: "groups#resubmit"
       get "activities/:id/review", to: "activities#review"
       resources :content_reports, only: [:create]
+      get "admin/stats/weekly", to: "admin_stats#weekly"
       get "admin/content_reports", to: "admin_content_reports#index"
       post "admin/content_reports/:id/review", to: "admin_content_reports#review"
       post "admin/content_reports/:id/restore", to: "admin_content_reports#restore"
