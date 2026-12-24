@@ -18,11 +18,17 @@ class ContentImageReferences
     urls.map { |url| url.to_s.split("#", 2).first }.reject(&:blank?).uniq
   end
 
-  def self.check!(attrs, previous: nil)
+  def self.check!(attrs, previous: nil, appid: nil)
     # Historical unchanged images stay editable; a newly attached image must
     # have a durable receipt from our own checked upload (no remote URL fetch).
-    added = urls(attrs) - (previous ? urls(previous.attributes) : [])
-    approved = ContentSafetyImage.where(url: added).pluck(:url)
+    added = urls(attrs)
+    if appid
+      # Revalidate retained images too, even on text-only edits.
+      added = urls(previous.attributes.merge(attrs.to_h.stringify_keys)) if previous
+    elsif previous
+      added -= urls(previous.attributes)
+    end
+    approved = ContentSafetyImage.where(url: added, wechat_appid: appid.to_s).pluck(:url)
     raise WechatContentSafety::RejectedImage unless (added - approved).empty?
   end
 end

@@ -9,14 +9,15 @@ class SafeImageUploadTest < ActiveSupport::TestCase
   test "checks exact normalized bytes before public upload and records receipt" do
     checked = nil
     stored = nil
-    WechatContentSafety.stub(:check_image!, ->(bytes) { checked = bytes }) do
+    WechatContentSafety.stub(:check_image!, ->(bytes, appid: nil) { assert_equal "second", appid; checked = bytes }) do
       ObjectStore.stub(:upload, ->(io:, content_type:) { stored = io.read; assert_equal "image/jpeg", content_type; "https://datastore.sola.day/test-safe" }) do
         assert_difference "ContentSafetyImage.count", 1 do
-          assert_equal "https://datastore.sola.day/test-safe", SafeImageUpload.upload!(image)
+          assert_equal "https://datastore.sola.day/test-safe", SafeImageUpload.upload!(image, appid: "second")
         end
       end
     end
     assert_equal checked, stored
+    assert_equal "second", ContentSafetyImage.last.wechat_appid
     assert_equal Digest::SHA256.hexdigest(stored), ContentSafetyImage.last.sha256
   end
 

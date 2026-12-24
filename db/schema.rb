@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_19_020000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_21_010000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -334,7 +334,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_19_020000) do
     t.string "sha256", null: false
     t.datetime "updated_at", null: false
     t.string "url", null: false
-    t.index ["url"], name: "index_content_safety_images_on_url", unique: true
+    t.string "wechat_appid", default: "", null: false
+    t.index ["url", "wechat_appid"], name: "index_content_safety_images_on_url_and_wechat_appid", unique: true
   end
 
   create_table "conversation_members", id: :string, force: :cascade do |t|

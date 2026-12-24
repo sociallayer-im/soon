@@ -32,4 +32,15 @@ class Api::V1::ContentSafetyGateTest < ActionDispatch::IntegrationTest
       assert_response :service_unavailable
     end
   end
+
+  test "a conflicting app header requires login before checking or saving" do
+    user = create_user
+    token = JwtService.encode({"user_id" => user.id, "wechat_appid" => "first"})
+    assert_no_difference "Comment.count" do
+      post "/api/v1/comments", params: {comment: {comment_type: "comment", content: "text"}},
+        headers: {"Authorization" => "Bearer #{token}", "X-Wechat-Appid" => "second"}
+    end
+    assert_response :unauthorized
+    assert_equal "WECHAT_LOGIN_REQUIRED", json_response["code"]
+  end
 end

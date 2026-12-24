@@ -8,9 +8,9 @@ class WechatContentSafety
     ENV.fetch("WECHAT_CONTENT_SAFETY_ENABLED", "true") != "false"
   end
 
-  def self.check!(user:, content:, scene: 2)
+  def self.check!(identity:, content:, scene: 2)
     return if content.blank?
-    appid, openid = identity_for(user)
+    appid, openid = identity&.appid, identity&.openid
     client, token, key = gateway(appid)
     # v2 requires an identity issued by the app whose token checks it.
     # Email/SMS-only accounts use the identity-independent text endpoint;
@@ -19,15 +19,7 @@ class WechatContentSafety
     body.merge!(version: 2, scene: scene, openid: openid) if openid.present?
     data = parse(client.post("https://api.weixin.qq.com/wxa/msg_sec_check",
       params: { access_token: token }, json: body))
-    # v2 requires a recent WeChat visit. A persistent app session can outlive
-    # that window, or carry an identity from an older AppID. The independently
-    # verified identity-free endpoint must still check the same content; never
-    # interpret an identity error as a content pass.
-    if body[:version] == 2 && [40003, 61010].include?(data["errcode"].to_i)
-      body = { content: content }
-      data = parse(client.post("https://api.weixin.qq.com/wxa/msg_sec_check",
-        params: { access_token: token }, json: body))
-    end
+    raise WechatSafetyIdentity::LoginRequired if identity && [40003, 61010].include?(data["errcode"].to_i)
     if [40001, 40014, 42001].include?(data["errcode"].to_i)
       Rails.cache.delete(key)
       raise Unavailable
@@ -44,8 +36,8 @@ class WechatContentSafety
     raise Unavailable
   end
 
-  def self.check_image!(bytes)
-    client, token, key = gateway
+  def self.check_image!(bytes, appid: nil)
+    client, token, key = gateway(appid)
     require "tempfile"
     Tempfile.create(["safety-image", ".jpg"]) do |file|
       file.binmode
@@ -64,18 +56,6 @@ class WechatContentSafety
   rescue JSON::ParserError, HTTPX::Error
     raise Unavailable
   end
-
-  # The app to check with and the user's OpenID in it: the original app when
-  # the user has signed in there (its OpenID predates the mapping table and is
-  # also kept on users.wechat_openid), else another configured app they use.
-  def self.identity_for(user)
-    default = WechatMiniprogramApps.default_appid
-    mapped = user.respond_to?(:wechat_miniprogram_identities) ? user.wechat_miniprogram_identities.pluck(:appid, :openid).to_h : {}
-    return [default, mapped[default] || user.wechat_openid] if default && (mapped[default] || user.wechat_openid).present?
-    appid = mapped.keys.sort.find { |id| WechatMiniprogramApps.configured?(id) }
-    appid ? [appid, mapped[appid]] : [default, nil]
-  end
-  private_class_method :identity_for
 
   def self.gateway(appid = nil)
     client = HTTPX.with(timeout: { operation_timeout: 10 })

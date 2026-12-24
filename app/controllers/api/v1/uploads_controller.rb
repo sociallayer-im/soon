@@ -51,7 +51,7 @@ class Api::V1::UploadsController < Api::BaseController
     return render_error("unsupported file type") unless ALLOWED_TYPES.include?(file.content_type)
     return render_error("file content does not match its type") unless image_bytes_match?(file)
 
-    url = SafeImageUpload.upload!(file)
+    url = SafeImageUpload.upload!(file, appid: safety_identity&.appid)
     render json: { url: url }
   rescue WechatContentSafety::Rejected
     render_error("发布内容含违规信息，请修改后重试。")
@@ -76,7 +76,7 @@ class Api::V1::UploadsController < Api::BaseController
     return render_error("unsupported file type") unless ALLOWED_FILE_TYPES.include?(upload.content_type)
 
     if upload.content_type.start_with?("image/")
-      url = SafeImageUpload.upload!(upload)
+      url = SafeImageUpload.upload!(upload, appid: safety_identity&.appid)
     else
       url = ObjectStore.upload(
         io: upload.to_io,

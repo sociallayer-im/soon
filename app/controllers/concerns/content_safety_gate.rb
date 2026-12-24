@@ -7,8 +7,8 @@ module ContentSafetyGate
     return true unless WechatContentSafety.enabled?
 
     text = attrs.to_h.slice("title", "content", "description", "name", "after_signup", "signup_message", "notes", "tags", "requirement_tags").values.compact.join("\n")
-    WechatContentSafety.check!(user: current_user, content: text, scene: scene)
-    ContentImageReferences.check!(attrs, previous: previous)
+    WechatContentSafety.check!(content: text, scene: scene, identity: safety_identity)
+    ContentImageReferences.check!(attrs, previous: previous, appid: safety_identity&.appid)
     true
   rescue WechatContentSafety::RejectedImage
     render_error("请重新上传图片，完成内容安全检测后再发布。")

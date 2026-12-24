@@ -5,7 +5,7 @@ require "digest"
 class SafeImageUpload
   class InvalidImage < StandardError; end
 
-  def self.upload!(file)
+  def self.upload!(file, appid: nil)
     # Normalize the actual bytes we will serve, rather than checking a thumbnail
     # and then serving an unchecked original/animation/SVG.
     source = file.read.b
@@ -20,10 +20,10 @@ class SafeImageUpload
     bytes = image.jpegsave_buffer(Q: 85, strip: true, background: [255, 255, 255])
     raise InvalidImage, "图片内容过大，请压缩后重试。" if bytes.bytesize > 1.megabyte
     safety_enabled = WechatContentSafety.enabled?
-    WechatContentSafety.check_image!(bytes) if safety_enabled
+    WechatContentSafety.check_image!(bytes, appid: appid) if safety_enabled
     url = ObjectStore.upload(io: StringIO.new(bytes), content_type: "image/jpeg")
     if safety_enabled
-      ContentSafetyImage.create_or_find_by!(url: url) { |row| row.sha256 = Digest::SHA256.hexdigest(bytes) }
+      ContentSafetyImage.create_or_find_by!(url: url, wechat_appid: appid.to_s) { |row| row.sha256 = Digest::SHA256.hexdigest(bytes) }
     end
     url
   rescue Vips::Error

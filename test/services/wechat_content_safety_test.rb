@@ -24,7 +24,7 @@ class WechatContentSafetyTest < ActiveSupport::TestCase
       end
     end
     HTTPX.stub(:with, client) do
-      WechatContentSafety.check!(user: Struct.new(:wechat_openid).new("server-openid"), content: "test content")
+      WechatContentSafety.check!(identity: WechatSafetyIdentity.new("safety-test", "server-openid"), content: "test content")
     end
   end
   test "image endpoint sends a multipart file and fails closed" do
@@ -49,24 +49,9 @@ class WechatContentSafetyTest < ActiveSupport::TestCase
     end
   end
 
-  test "expired v2 identity still requires an explicit successful v1 safety check" do
-    response = Struct.new(:status, :body)
-    [0, 87014].each do |fallback_code|
-      client = Object.new
-      client.define_singleton_method(:post) do |url, **options|
-        result = if url.end_with?("stable_token")
-          {access_token: "test-token"}
-        elsif options[:json][:version] == 2
-          {errcode: 61010}
-        else
-          {errcode: fallback_code}
-        end
-        response.new(200, result.to_json)
-      end
-      HTTPX.stub(:with, client) do
-        invoke = -> { WechatContentSafety.check!(user: Struct.new(:wechat_openid).new("old-identity"), content: "text") }
-        fallback_code.zero? ? assert(invoke.call) : assert_raises(WechatContentSafety::Rejected, &invoke)
-      end
+  test "expired identity cannot fall back to an anonymous check" do
+    [40003, 61010].each do |code|
+      assert_raises(WechatSafetyIdentity::LoginRequired) { check_response({errcode: code}) }
     end
   end
 
@@ -85,24 +70,52 @@ class WechatContentSafetyTest < ActiveSupport::TestCase
     end
   end
 
-  test "a user who only signed into another configured app is checked with that app's token and OpenID" do
+  test "both text and image use the signed app even with two identities" do
+    original = ENV["WECHAT_MINIPROGRAM_APPS"]
     ENV["WECHAT_MINIPROGRAM_APPS"] = "safety-second:second-only"
-    Rails.cache.delete("wechat-mini-access-token:safety-second")
     user = create_user
-    WechatMiniprogramIdentity.create!(appid: "safety-second", openid: "second-openid", user: user)
+    apps = %w[safety-test safety-second]
+    apps.each do |app|
+      Rails.cache.delete("wechat-mini-access-token:#{app}")
+      WechatMiniprogramIdentity.create!(appid: app, openid: "#{app}-openid", user: user)
+    end
     response = Struct.new(:status, :body)
-    client = Object.new
-    client.define_singleton_method(:post) do |url, **options|
-      if url.end_with?("stable_token")
-        raise unless options[:json][:appid] == "safety-second"
-        response.new(200, {access_token: "second-token"}.to_json)
-      else
-        raise unless options[:params][:access_token] == "second-token" && options[:json][:openid] == "second-openid"
-        response.new(200, {errcode: 0, result: {suggest: "pass"}}.to_json)
+    apps.reverse_each do |app|
+      identity = WechatSafetyIdentity.resolve(user: user, session_appid: app, header: app, referer: nil)
+      client = Object.new
+      client.define_singleton_method(:post) do |url, **options|
+        if url.end_with?("stable_token")
+          raise unless options[:json][:appid] == app
+          response.new(200, {access_token: "#{app}-token"}.to_json)
+        else
+          raise unless options[:params][:access_token] == "#{app}-token"
+          raise if url.end_with?("msg_sec_check") && options[:json][:openid] != "#{app}-openid"
+          response.new(200, {errcode: 0, result: {suggest: "pass"}}.to_json)
+        end
+      end
+      HTTPX.stub(:with, client) do
+        assert WechatContentSafety.check!(identity: identity, content: "text")
+        assert WechatContentSafety.check_image!("bytes", appid: identity.appid)
       end
     end
-    HTTPX.stub(:with, client) { assert WechatContentSafety.check!(user: user, content: "text") }
+    assert_raises(WechatSafetyIdentity::LoginRequired) do
+      WechatSafetyIdentity.resolve(user: user, session_appid: nil, header: apps.first, referer: nil)
+    end
+    assert_raises(WechatSafetyIdentity::LoginRequired) do
+      WechatSafetyIdentity.resolve(user: user, session_appid: apps.first, header: apps.last, referer: nil)
+    end
   ensure
-    ENV.delete("WECHAT_MINIPROGRAM_APPS")
+    ENV["WECHAT_MINIPROGRAM_APPS"] = original
+  end
+
+  test "a legacy session can use its only identity but cannot claim another" do
+    user = create_user
+    WechatMiniprogramIdentity.create!(appid: "safety-test", openid: "only", user: user)
+    identity = WechatSafetyIdentity.resolve(user: user, session_appid: nil, header: nil, referer: nil)
+    assert_equal "only", identity.openid
+    assert_raises(WechatSafetyIdentity::LoginRequired) do
+      WechatSafetyIdentity.resolve(user: user, session_appid: nil, header: "different", referer: nil)
+    end
+    assert_nil WechatSafetyIdentity.resolve(user: user, session_appid: false, header: nil, referer: nil)
   end
 end

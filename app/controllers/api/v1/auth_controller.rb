@@ -237,7 +237,7 @@ class Api::V1::AuthController < Api::BaseController
       nickname: params[:wechat_nickname].presence, image_url: params[:wechat_avatar_url].presence
     })
     return render_error("账号不可用", status: :forbidden) unless user.active?
-    render_token user, new_user: user.previously_new_record?
+    render_token user, new_user: user.previously_new_record?, appid: identity.fetch(:appid)
   rescue WechatMiniprogramAuth::Unavailable
     render json: { error: "WeChat sign-in is not configured or temporarily unavailable", code: "WECHAT_UNAVAILABLE" }, status: :service_unavailable
   rescue WechatMiniprogramAuth::InvalidCode, ActiveRecord::RecordNotUnique
@@ -398,7 +398,7 @@ class Api::V1::AuthController < Api::BaseController
 
   # Which mini program the request comes from (WechatMiniprogramApps.for_request).
   private def wechat_miniprogram_appid
-    WechatMiniprogramApps.for_request(params[:appid], request.referer)
+    WechatMiniprogramApps.for_request(params[:appid].presence || request.headers["X-Wechat-Appid"], request.referer)
   end
 
   # An app this server holds no secret for cannot sign anyone in.
@@ -614,11 +614,14 @@ class Api::V1::AuthController < Api::BaseController
   #
   # Every sign-in path ends here, so this is where a deactivated account
   # (User#deprecate!, or absorbed by a merge) is turned away.
-  def render_token(user, merged: false, new_user: nil)
+  def render_token(user, merged: false, new_user: nil, appid: @session_appid)
     return render_deactivated if user.deprecated?
 
     user.update(last_signin_at: Time.current)
-    token = JwtService.encode({ "user_id" => user.id })
+    claims = { "user_id" => user.id }
+    # Preserve an unknown origin on legacy account merges.
+    claims["wechat_appid"] = appid || false unless merged && appid.nil?
+    token = JwtService.encode(claims)
     payload = { token: token, user: JSON.parse(UserBlueprint.render(user, view: :self)) }
     payload[:merged] = true if merged
     payload[:is_new_user] = new_user unless new_user.nil?

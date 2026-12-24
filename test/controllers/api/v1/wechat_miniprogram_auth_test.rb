@@ -12,7 +12,7 @@ class Api::V1::WechatMiniprogramAuthTest < ActionDispatch::IntegrationTest
         post "/api/v1/auth/wechat_miniprogram", params: { js_code: "code", wechat_openid: "spoofed", wechat_unionid: "spoofed" }
       end
       assert_response :success
-      assert json_response["token"].present?
+      assert_equal "test-app", JwtService.decode(json_response.fetch("token"))["wechat_appid"]
       assert_equal true, json_response["is_new_user"]
       user = User.find(json_response.dig("user", "id"))
       assert_not_equal "spoofed", user.wechat_openid

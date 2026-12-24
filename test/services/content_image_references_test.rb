@@ -30,4 +30,17 @@ class ContentImageReferencesTest < ActiveSupport::TestCase
     ContentImageReferences.check!({"image_url" => "https://store/historical", "content" => "new text"}, previous: previous)
     assert_raises(WechatContentSafety::RejectedImage) { ContentImageReferences.check!({"image_url" => "https://store/replaced"}, previous: previous) }
   end
+
+  test "the same immutable image needs a receipt for each mini program" do
+    url = "https://store/same"
+    attrs = {"image_url" => url}
+    previous = Struct.new(:attributes).new(attrs)
+    ContentSafetyImage.create!(url: url, sha256: "hash", wechat_appid: "first")
+    ContentImageReferences.check!(attrs, appid: "first")
+    assert_raises(WechatContentSafety::RejectedImage) do
+      ContentImageReferences.check!({"content" => "edit"}, previous: previous, appid: "second")
+    end
+    ContentSafetyImage.create!(url: url, sha256: "hash", wechat_appid: "second")
+    ContentImageReferences.check!(attrs, appid: "second")
+  end
 end

@@ -3,6 +3,17 @@ class Api::BaseController < ActionController::API
   include MiniProgramErrorText
 
   prepend_around_action :with_surf_group_visibility
+  rescue_from WechatSafetyIdentity::LoginRequired do
+    render json: { error: "微信登录身份不匹配，请重新登录", code: "WECHAT_LOGIN_REQUIRED" }, status: :unauthorized
+  end
+
+  def safety_identity
+    return @safety_identity if defined?(@safety_identity)
+
+    @safety_identity = WechatSafetyIdentity.resolve(user: current_user, session_appid: @session_appid,
+      header: request.headers["X-Wechat-Appid"], referer: request.referer)
+  end
+
   before_action :authenticate!
   around_action :with_notification_actor
 
@@ -238,6 +249,7 @@ class Api::BaseController < ActionController::API
   # A deactivated account (User#deprecate!, or absorbed by a merge) resolves
   # to nobody: the tokens it already holds stop working.
   def user_from_payload(payload)
+    @session_appid = payload["wechat_appid"]
     if (id = payload["user_id"]).present?
       User.find_by(id: id, active: true)
     elsif (legacy_id = payload["id"]).present?
