@@ -3,10 +3,10 @@ class WechatMiniprogramAuth
   class Unavailable < StandardError; end
   class InvalidCode < StandardError; end
 
-  def self.identity(code)
-    appid = ENV["WECHAT_MINIPROGRAM_APP_ID"].to_s
-    secret = ENV["WECHAT_MINIPROGRAM_APP_SECRET"].to_s
-    raise Unavailable if appid.empty? || secret.empty?
+  # `appid` picks the secret (WechatMiniprogramApps); nil is the original app.
+  # An app this server is not configured for raises WechatMiniprogramApps::NotConfigured.
+  def self.identity(code, appid: nil)
+    appid, secret = WechatMiniprogramApps.credentials(appid)
 
     response = HTTPX.with(timeout: { operation_timeout: 10 }).get(
       "https://api.weixin.qq.com/sns/jscode2session",

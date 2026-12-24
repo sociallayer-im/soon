@@ -2,13 +2,15 @@ require "test_helper"
 
 class WechatMiniprogramPhoneTest < ActiveSupport::TestCase
   setup do
-    @saved = ENV.to_h.slice("WECHAT_MINIPROGRAM_APP_ID", "WECHAT_MINIPROGRAM_APP_SECRET")
+    @saved = ENV.to_h.slice("WECHAT_MINIPROGRAM_APP_ID", "WECHAT_MINIPROGRAM_APP_SECRET", "WECHAT_MINIPROGRAM_APPS")
     ENV["WECHAT_MINIPROGRAM_APP_ID"] = "phone-test-app"
     ENV["WECHAT_MINIPROGRAM_APP_SECRET"] = "test-secret"
+    ENV["WECHAT_MINIPROGRAM_APPS"] = "phone-second-app:second-secret"
     Rails.cache.delete("wechat-mini-access-token:phone-test-app")
+    Rails.cache.delete("wechat-mini-access-token:phone-second-app")
   end
   teardown do
-    %w[WECHAT_MINIPROGRAM_APP_ID WECHAT_MINIPROGRAM_APP_SECRET].each { |key| ENV.delete(key) }
+    %w[WECHAT_MINIPROGRAM_APP_ID WECHAT_MINIPROGRAM_APP_SECRET WECHAT_MINIPROGRAM_APPS].each { |key| ENV.delete(key) }
     @saved.each { |key, value| ENV[key] = value }
   end
 
@@ -41,6 +43,28 @@ class WechatMiniprogramPhoneTest < ActiveSupport::TestCase
 
   test "missing credentials do not call WeChat" do
     ENV.delete("WECHAT_MINIPROGRAM_APP_SECRET")
-    assert_raises(WechatMiniprogramPhone::Unavailable) { WechatMiniprogramPhone.phone_number("phone-code") }
+    assert_raises(WechatMiniprogramApps::NotConfigured) { WechatMiniprogramPhone.phone_number("phone-code") }
+  end
+
+  test "a second app uses its own access token and only accepts its own phone codes" do
+    tokens = []
+    response = Struct.new(:status, :body)
+    client = Object.new
+    client.define_singleton_method(:post) do |url, **options|
+      if url.end_with?("/stable_token")
+        tokens << options[:json][:appid]
+        response.new(200, {access_token: "token-#{options[:json][:appid]}"}.to_json)
+      else
+        app = options[:params][:access_token].delete_prefix("token-")
+        response.new(200, {errcode: 0, phone_info: {purePhoneNumber: "13800138001", countryCode: "86", watermark: {appid: app}}}.to_json)
+      end
+    end
+    HTTPX.stub(:with, client) do
+      assert_equal "+8613800138001", WechatMiniprogramPhone.phone_number("c1", appid: "phone-second-app")
+      assert_equal "+8613800138001", WechatMiniprogramPhone.phone_number("c2", appid: "phone-second-app")
+      assert_equal "+8613800138001", WechatMiniprogramPhone.phone_number("c3")
+    end
+    # Tests run with a null cache; each app asks for its own token.
+    assert_equal %w[phone-second-app phone-second-app phone-test-app], tokens
   end
 end

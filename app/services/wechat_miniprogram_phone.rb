@@ -4,15 +4,13 @@ class WechatMiniprogramPhone
   class Unavailable < StandardError; end
   class InvalidCode < StandardError; end
 
-  def self.phone_number(code)
-    appid = ENV["WECHAT_MINIPROGRAM_APP_ID"].to_s
-    secret = ENV["WECHAT_MINIPROGRAM_APP_SECRET"].to_s
-    raise Unavailable if appid.blank? || secret.blank?
+  # `appid` picks the app (WechatMiniprogramApps); nil is the original app.
+  def self.phone_number(code, appid: nil)
+    appid, = WechatMiniprogramApps.credentials(appid)
     client = HTTPX.with(timeout: { operation_timeout: 10 })
-    key = "wechat-mini-access-token:#{appid}"
-    token = Rails.cache.fetch(key, expires_in: 100.minutes) do
-      data = parse(client.post("https://api.weixin.qq.com/cgi-bin/stable_token",
-        json: {grant_type: "client_credential", appid: appid, secret: secret, force_refresh: false}))
+    key = WechatMiniprogramApps.token_cache_key(appid)
+    token = WechatMiniprogramApps.access_token(appid, client) do |response|
+      data = parse(response)
       raise Unavailable if data["access_token"].blank?
       data["access_token"]
     end

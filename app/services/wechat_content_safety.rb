@@ -10,11 +10,13 @@ class WechatContentSafety
 
   def self.check!(user:, content:, scene: 2)
     return if content.blank?
-    client, token, key = gateway
-    # v2 requires an identity issued by this app. Email/SMS-only accounts use
-    # the identity-independent text endpoint; never trust a client openid.
+    appid, openid = identity_for(user)
+    client, token, key = gateway(appid)
+    # v2 requires an identity issued by the app whose token checks it.
+    # Email/SMS-only accounts use the identity-independent text endpoint;
+    # never trust a client openid.
     body = { content: content }
-    body.merge!(version: 2, scene: scene, openid: user.wechat_openid) if user.wechat_openid.present?
+    body.merge!(version: 2, scene: scene, openid: openid) if openid.present?
     data = parse(client.post("https://api.weixin.qq.com/wxa/msg_sec_check",
       params: { access_token: token }, json: body))
     # v2 requires a recent WeChat visit. A persistent app session can outlive
@@ -63,19 +65,28 @@ class WechatContentSafety
     raise Unavailable
   end
 
-  def self.gateway
-    appid = ENV.fetch("WECHAT_MINIPROGRAM_APP_ID", "")
-    secret = ENV.fetch("WECHAT_MINIPROGRAM_APP_SECRET", "")
-    raise Unavailable if appid.blank? || secret.blank?
+  # The app to check with and the user's OpenID in it: the original app when
+  # the user has signed in there (its OpenID predates the mapping table and is
+  # also kept on users.wechat_openid), else another configured app they use.
+  def self.identity_for(user)
+    default = WechatMiniprogramApps.default_appid
+    mapped = user.respond_to?(:wechat_miniprogram_identities) ? user.wechat_miniprogram_identities.pluck(:appid, :openid).to_h : {}
+    return [default, mapped[default] || user.wechat_openid] if default && (mapped[default] || user.wechat_openid).present?
+    appid = mapped.keys.sort.find { |id| WechatMiniprogramApps.configured?(id) }
+    appid ? [appid, mapped[appid]] : [default, nil]
+  end
+  private_class_method :identity_for
+
+  def self.gateway(appid = nil)
     client = HTTPX.with(timeout: { operation_timeout: 10 })
-    key = "wechat-mini-access-token:#{appid}"
-    token = Rails.cache.fetch(key, expires_in: 100.minutes) do
-      data = parse(client.post("https://api.weixin.qq.com/cgi-bin/stable_token",
-        json: { grant_type: "client_credential", appid: appid, secret: secret, force_refresh: false }))
+    token = WechatMiniprogramApps.access_token(appid, client) do |response|
+      data = parse(response)
       raise Unavailable if data["access_token"].blank?
       data["access_token"]
     end
-    [client, token, key]
+    [client, token, WechatMiniprogramApps.token_cache_key(appid || WechatMiniprogramApps.default_appid)]
+  rescue WechatMiniprogramApps::NotConfigured
+    raise Unavailable
   end
   private_class_method :gateway
 

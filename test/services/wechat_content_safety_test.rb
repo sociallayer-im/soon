@@ -84,4 +84,25 @@ class WechatContentSafetyTest < ActiveSupport::TestCase
       assert_raises(WechatContentSafety::Unavailable) { check_response(body) }
     end
   end
+
+  test "a user who only signed into another configured app is checked with that app's token and OpenID" do
+    ENV["WECHAT_MINIPROGRAM_APPS"] = "safety-second:second-only"
+    Rails.cache.delete("wechat-mini-access-token:safety-second")
+    user = create_user
+    WechatMiniprogramIdentity.create!(appid: "safety-second", openid: "second-openid", user: user)
+    response = Struct.new(:status, :body)
+    client = Object.new
+    client.define_singleton_method(:post) do |url, **options|
+      if url.end_with?("stable_token")
+        raise unless options[:json][:appid] == "safety-second"
+        response.new(200, {access_token: "second-token"}.to_json)
+      else
+        raise unless options[:params][:access_token] == "second-token" && options[:json][:openid] == "second-openid"
+        response.new(200, {errcode: 0, result: {suggest: "pass"}}.to_json)
+      end
+    end
+    HTTPX.stub(:with, client) { assert WechatContentSafety.check!(user: user, content: "text") }
+  ensure
+    ENV.delete("WECHAT_MINIPROGRAM_APPS")
+  end
 end
