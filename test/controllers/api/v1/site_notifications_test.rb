@@ -172,12 +172,24 @@ class Api::V1::SiteNotificationsTest < ActionDispatch::IntegrationTest
   end
 
   test "private target is reauthorized and unread summary includes only receiver data" do
+    previous = ENV["DISCUSSION_ENABLED"]
+    ENV["DISCUSSION_ENABLED"] = "true"
+    @group.update!(discussion_enabled: true)
     category = create_category(group: @group, visibility: "member")
     create_membership(user: @guest, group: @group)
     topic = create_topic(category: category, user: @owner)
     SiteNotifications.emit(receiver: @guest, item: topic, action: "reply", title: "新回复", body: "查看帖子", key: "private")
     get "/api/v1/activities", headers: auth_headers(@guest)
     assert_equal "post-detail", json_response["data"].first.dig("target", "page")
+    @group.update!(discussion_enabled: false)
+    get "/api/v1/activities", headers: auth_headers(@guest)
+    notice = json_response["data"].first
+    assert_nil notice["target"]
+    assert_equal({}, notice["payload"])
+    assert_equal ActivityBlueprint::WITHHELD, notice["title"]
+    @group.update!(discussion_enabled: true)
+    get "/api/v1/activities", headers: auth_headers(@guest)
+    assert_equal [topic.id], json_response["data"].map { |row| row.dig("target", "id") }
     @group.memberships.find_by!(user: @guest).destroy!
     get "/api/v1/activities", headers: auth_headers(@guest)
     assert_nil json_response["data"].first["target"]
@@ -185,6 +197,8 @@ class Api::V1::SiteNotificationsTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_equal 1, json_response["unread"]
     assert_equal 0, json_response["tasks"]
+  ensure
+    ENV["DISCUSSION_ENABLED"] = previous
   end
 
   test "pending invitation tasks expire and cannot undo another manager acceptance" do

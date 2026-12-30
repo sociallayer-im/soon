@@ -3,7 +3,7 @@
 class VerifiedPhoneAccountLinker
   class Conflict < StandardError; end
 
-  def self.call(from:, into:)
+  def self.call(from:, into:, surf: false)
     User.transaction do
       [from, into].sort_by(&:id).each(&:lock!)
       raise Conflict, "当前账号已绑定手机号，请重新登录后重试" if from.phone.present?
@@ -20,6 +20,9 @@ class VerifiedPhoneAccountLinker
       end
       %w[name nickname image_url bio].each do |field|
         carry[field] = from[field] if into[field].blank? && from[field].present?
+      end
+      if surf
+        carry["nickname"] = SurfProfile.nickname(into.nickname) || SurfProfile.nickname(from.nickname)
       end
       carry["data"] = from.data.to_h.merge(into.data.to_h)
       carry["social_links"] = from.social_links.to_h.merge(into.social_links.to_h)

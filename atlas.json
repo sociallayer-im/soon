@@ -1,22 +1,27 @@
 {
-  "targetId": "tgt_2cc67fa5-9dbf-4414-acf1-f468a7c6f009",
+  "targetId": "tgt_62709439-124b-4e70-9f2a-728636013fdc",
   "deploy": {
+    "drainSeconds": 30,
+    "healthcheck": {
+      "path": "/up",
+      "timeoutSeconds": 120,
+      "type": "http"
+    },
+    "hostname": "surf-shared-api.sola.day",
     "port": 8080,
-    "hostname": "surf-api.sola.day",
+    "privateNetwork": false,
+    "readOnlyRootfs": false,
+    "replicas": 1,
     "resources": {
       "cpuMHz": 256,
-      "memoryMB": 640
-    },
-    "healthcheck": {
-      "type": "http",
-      "path": "/up",
-      "timeoutSeconds": 180
+      "memoryMB": 500,
+      "memoryMaxMB": 768
     },
     "shutdownSeconds": 30,
-    "readOnlyRootfs": false
+    "strategy": "blueGreen"
   },
   "build": {
-    "dockerfile": "Dockerfile",
-    "context": "."
+    "context": ".",
+    "dockerfile": "Dockerfile"
   }
 }

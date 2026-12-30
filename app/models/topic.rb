@@ -22,6 +22,42 @@ class Topic < ApplicationRecord
   include Flaggable
   include Starrable
 
+  scope :public_event_links, -> {
+    where("topics.event_id IS NULL OR topics.event_id IN (?)", Event.publicly_discoverable.with_track_access(nil).select(:id))
+  }
+
+  # Use the same author and manager exceptions as RepliesController, in one
+  # query for the entire page. Never write personal totals to the shared cache.
+  scope :with_reply_totals, ->(viewer) {
+    if viewer
+      replies = Reply.where("replies.topic_id = topics.id")
+      unless viewer.platform_admin?
+        managed = viewer.memberships.active.where(role: %w[manager owner]).select(:group_id)
+        replies = replies.where("replies.flagged_at IS NULL OR replies.user_id = ? OR topics.group_id IN (?)", viewer.id, managed)
+      end
+      select("topics.*", "(#{replies.select('COUNT(*)').to_sql}) AS viewer_reply_total")
+    else
+      all
+    end
+  }
+
+  def assign_post_title(attrs)
+    if attrs.key?(:title) || attrs.key?(:title_explicit)
+      self.title_explicit = if attrs[:title].blank?
+        false
+      elsif attrs.key?(:title_explicit)
+        ActiveModel::Type::Boolean.new.cast(attrs[:title_explicit])
+      elsif attrs[:title] != content.to_s.first(40)
+        true
+      end
+    end
+    if title_explicit == false
+      return self.title = nil if content.blank? && image_url.blank?
+      text = list_media[:text].strip
+      self.title = text.blank? || text.match?(%r{\Ahttps?://\S+\z}) ? "图片分享" : text.first(40)
+    end
+  end
+
   def list_media
     lines = content.to_s.rstrip.split("\n")
     images = []

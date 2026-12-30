@@ -37,6 +37,7 @@ class UserBlueprint < Blueprinter::Base
 
   # Private fields, only rendered for the user viewing their own record.
   view :self do
+    field(:nickname_required) { |user| SurfProfile.nickname(user.nickname).nil? }
     include_view :profile
     # `admin` is read-only everywhere above the database — it is here so the UI
     # can show admin-only affordances, not so it can be changed (see User).

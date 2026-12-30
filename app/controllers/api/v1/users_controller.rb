@@ -112,6 +112,12 @@ class Api::V1::UsersController < Api::BaseController
     end
 
     attributes = user_params.to_h
+    if surf_request? && params[:user].key?(:nickname)
+      nickname = SurfProfile.nickname(attributes["nickname"])
+      unless nickname && nickname.strip.encode("UTF-16LE").bytesize <= 60
+        return render json: { error: "请填写有效昵称，最多 30 个字", code: "INVALID_NICKNAME", field: "nickname" }, status: :unprocessable_entity
+      end
+    end
     if attributes["social_links"]
       attributes["social_links"] = current_user.social_links.to_h.merge(attributes["social_links"])
     end

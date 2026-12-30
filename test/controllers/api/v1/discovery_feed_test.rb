@@ -245,4 +245,13 @@ class Api::V1::DiscoveryFeedTest < ActionDispatch::IntegrationTest
     assert_equal catalogue, json_response["cities"]
   end
 
+
+  test "a whole expired recommendation page is skipped without losing later events" do
+    upcoming = 6.times.map { |i| event(start_time: @now + (i+1).hours, end_time: @now + (i+2).hours) }
+    first = DiscoveryFeed.new(user: @viewer).page("events", limit: 2)
+    upcoming[2, 2].each { |row| row.update_columns(start_time: 2.days.ago, end_time: 1.day.ago) }
+    page = DiscoveryFeed.new(user: @viewer).page("events", limit: 2, cursor: first[:next_cursor])
+    assert_equal upcoming.last(2).map(&:id), page[:data].pluck("id")
+    assert_nil page[:next_cursor]
+  end
 end

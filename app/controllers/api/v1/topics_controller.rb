@@ -21,7 +21,7 @@ class Api::V1::TopicsController < Api::BaseController
     scope = Topic.in_visible_categories(current_user).visible_to(current_user, manager: false)
                  .joins(:group).where(groups: {active: true, discussion_enabled: true}, user_id: user.id, sync_to_community: true)
                  .order(created_at: :desc, id: :desc)
-    render_collection scope.includes(:user, :last_reply_user, :category), blueprint: TopicBlueprint, starred_ids: starred_ids(scope)
+    render_collection scope.public_event_links.with_reply_totals(current_user).includes(:user, :last_reply_user, :category), blueprint: TopicBlueprint, starred_ids: starred_ids(scope)
   end
 
   def index
@@ -30,9 +30,9 @@ class Api::V1::TopicsController < Api::BaseController
 
     scope = visible_topics(group).where(group_id: group.id, sync_to_community: true)
     scope = apply_filters(scope, group)
-    scope = apply_collection(scope)
+    scope = apply_collection(scope, group)
 
-    render_collection scope.includes(:user, :last_reply_user, :category),
+    render_collection scope.public_event_links.with_reply_totals(current_user).includes(:user, :last_reply_user, :category),
                       blueprint: TopicBlueprint, starred_ids: starred_ids(scope)
   end
 
@@ -57,6 +57,7 @@ class Api::V1::TopicsController < Api::BaseController
     return render_not_found unless category.visible_to?(current_user)
 
     topic = Topic.new(topic_params.except(:category_id))
+    topic.assign_post_title(topic_params.reverse_merge(title: nil))
     topic.category = category
     topic.group    = category.group
     topic.user     = current_user
@@ -93,7 +94,9 @@ class Api::V1::TopicsController < Api::BaseController
     end
 
     previous_category_id = @topic.category_id
-    @topic.update!(attrs)
+    @topic.assign_attributes(attrs)
+    @topic.assign_post_title(attrs)
+    @topic.save!
     if previous_category_id != @topic.category_id
       Category.find_by(id: previous_category_id)&.refresh_topics_count!
       @topic.category.refresh_topics_count!
@@ -189,10 +192,13 @@ class Api::V1::TopicsController < Api::BaseController
     scope
   end
 
-  def apply_collection(scope)
+  def apply_collection(scope, group)
     case params[:collection]
     when "newest"     then scope.order(created_at: :desc, id: :desc)
-    when "unanswered" then scope.where(replies_count: 0).recently_active
+    when "unanswered"
+      manager = GroupPolicy.new(current_user, group).manage?
+      answered = Reply.visible_to(current_user, manager: manager).select(:topic_id)
+      scope.where.not(id: answered).recently_active
     else scope.order(Arel.sql("pinned_at DESC NULLS LAST")).recently_active
     end
   end
@@ -216,7 +222,7 @@ class Api::V1::TopicsController < Api::BaseController
   end
 
   def topic_params
-    params.require(:topic).permit(:category_id, :title, :content, :content_type,
+    params.require(:topic).permit(:category_id, :title, :title_explicit, :content, :content_type,
                                   :image_url, tags: [])
   end
 end

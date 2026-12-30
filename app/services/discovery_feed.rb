@@ -60,8 +60,16 @@ class DiscoveryFeed
     raise InvalidCursor unless state && state.values_at("city", "viewer") == [@city, @user&.id]
     prefix = state.fetch("prefix")
     position = state.fetch("position")
-    ids = prefix.slice(position, limit) || []
-    state["position"] = position + ids.length
+    # A signed cursor can outlive a recommended event. Consume stale IDs
+    # without charging them against the page size, then fill from the timeline.
+    pending = prefix.drop(position)
+    valid = public_events.where(id: pending).pluck(:id).to_set
+    ids = []
+    pending.each do |id|
+      state["position"] += 1
+      ids << id if valid.include?(id)
+      break if ids.size == limit
+    end
     remaining = limit - ids.length
     scope = public_events.where.not(id: prefix)
     if state["after_time"]
@@ -176,7 +184,7 @@ class DiscoveryFeed
     when "topics"
       # Both discovery/following pages re-authorize against public scope at read time.
       visible = ENV["DISCUSSION_ENABLED"] == "true" ? DiscoverySignals.public_topics : Topic.none
-      rows = visible.where(id: ids).includes(:user, :category, :last_reply_user).index_by(&:id)
+      rows = visible.with_reply_totals(@user).where(id: ids).includes(:user, :category, :last_reply_user).index_by(&:id)
       linked = event_records(Event.publicly_discoverable.where(id: rows.values.filter_map(&:event_id))).index_by(&:id)
       ids.filter_map do |id|
         post = rows[id]

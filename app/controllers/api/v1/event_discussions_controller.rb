@@ -10,7 +10,7 @@ class Api::V1::EventDiscussionsController < Api::BaseController
   def index
     manager = GroupPolicy.new(current_user, @event.group).manage?
     scope = Topic.in_visible_categories(current_user).visible_to(current_user, manager: manager)
-      .where(event_id: @event.id)
+      .where(event_id: @event.id).with_reply_totals(current_user)
     if params[:cursor].present?
       return render_error("cursor pagination requires sort=newest") unless params[:sort] == "newest"
       return render_newest_cursor(scope, blueprint: TopicBlueprint, view: :detail, current_user: current_user)
@@ -20,7 +20,7 @@ class Api::V1::EventDiscussionsController < Api::BaseController
   end
 
   def create
-    attrs = params.require(:discussion).permit(:title, :content, :image_url, :sync_to_community)
+    attrs = params.require(:discussion).permit(:title, :title_explicit, :content, :image_url, :sync_to_community)
     return unless safe_text_submission?(attrs, scene: 3)
     return render_error("请输入分享内容") if attrs[:content].blank?
     # Absent means not synced; nil would hit the column's NOT NULL as a 500.
@@ -36,8 +36,8 @@ class Api::V1::EventDiscussionsController < Api::BaseController
     return render_error("该群组暂无可发布的分类，请联系管理员") unless category
     topic = Topic.new(attrs.except(:sync_to_community))
     topic.assign_attributes(event: @event, category: category, group: @event.group, user: current_user,
-      sync_to_community: syncing,
-      title: attrs[:title].presence || attrs[:content].to_s.first(40))
+      sync_to_community: syncing)
+    topic.assign_post_title(attrs.reverse_merge(title: nil))
     authorize topic, :create?
     return if rate_limited?(:topic, group: @event.group)
     topic.save!

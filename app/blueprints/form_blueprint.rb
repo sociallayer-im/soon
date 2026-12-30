@@ -11,6 +11,7 @@ class FormBlueprint < Blueprinter::Base
          :public_submissions, :created_at
 
   view :extended do
+    field(:revision) { |form| form.updated_at.iso8601(6) }
     association :form_fields, blueprint: FormFieldBlueprint, name: :fields
 
     # Set when an event uses this form as its registration questions. Such a

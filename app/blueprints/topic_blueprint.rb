@@ -3,7 +3,17 @@ class TopicBlueprint < Blueprinter::Base
 
   # Lists keep bounded text; attachments are returned independently.
   fields :event_id, :sync_to_community, :group_id, :category_id, :title, :image_url, :tags,
-         :replies_count, :stars_count, :replied_at, :created_at, :updated_at
+         :title_explicit, :stars_count, :replied_at, :created_at, :updated_at
+
+  field :replies_count do |topic, options|
+    if topic.has_attribute?(:viewer_reply_total)
+      topic[:viewer_reply_total].to_i
+    elsif (viewer = options[:current_user])
+      topic.replies.visible_to(viewer, manager: GroupPolicy.new(viewer, topic.group).manage?).count
+    else
+      topic.replies_count
+    end
+  end
 
   field(:excerpt) { |topic| topic.list_media[:text].first(600) }
   field(:image_urls) { |topic| topic.list_media[:images] }

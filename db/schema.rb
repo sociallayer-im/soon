@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_21_010000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_30_010000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -1851,6 +1851,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_21_010000) do
     t.boolean "sync_to_community", default: true, null: false
     t.string "tags", default: [], array: true
     t.string "title", null: false
+    t.boolean "title_explicit"
     t.datetime "updated_at", null: false
     t.string "user_id", null: false
     t.index ["category_id", "last_active_mark"], name: "index_topics_on_category_and_active", where: "((deleted_at IS NULL) AND (flagged_at IS NULL))"

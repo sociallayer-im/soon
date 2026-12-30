@@ -233,8 +233,8 @@ class Api::V1::AuthController < Api::BaseController
     return render_error("js_code is required") if code.blank?
 
     identity = WechatMiniprogramAuth.identity(code, appid: wechat_miniprogram_appid)
-    user = WechatMiniprogramIdentity.resolve!(**identity, profile: {
-      nickname: params[:wechat_nickname].presence, image_url: params[:wechat_avatar_url].presence
+    user = WechatMiniprogramIdentity.resolve!(**identity, surf: surf_request?, profile: {
+      nickname: wechat_nickname, image_url: params[:wechat_avatar_url].presence
     })
     return render_error("账号不可用", status: :forbidden) unless user.active?
     render_token user, new_user: user.previously_new_record?, appid: identity.fetch(:appid)
@@ -254,7 +254,7 @@ class Api::V1::AuthController < Api::BaseController
     return render_error("请先授权微信手机号") if code.blank?
     phone = WechatMiniprogramPhone.phone_number(code, appid: wechat_miniprogram_appid)
     if (existing = User.find_by(phone: phone))
-      linked = VerifiedPhoneAccountLinker.call(from: current_user, into: existing)
+      linked = VerifiedPhoneAccountLinker.call(from: current_user, into: existing, surf: surf_request?)
       return render_token(linked, merged: true)
     end
     current_user.update!(phone: phone)
@@ -342,7 +342,7 @@ class Api::V1::AuthController < Api::BaseController
 
     if (existing = User.find_by(phone: phone))
       if current_user.email.present?
-        linked = VerifiedPhoneAccountLinker.call(from: current_user, into: existing)
+        linked = VerifiedPhoneAccountLinker.call(from: current_user, into: existing, surf: surf_request?)
         return render_token(linked, merged: true)
       end
       return render_error("this phone number is already in use") unless mergeable?(current_user, existing)
@@ -435,7 +435,7 @@ class Api::V1::AuthController < Api::BaseController
     unless user
       return User.create!(
         openid_field => openid, :wechat_unionid => unionid,
-        nickname: params[:wechat_nickname].presence, image_url: params[:wechat_avatar_url].presence
+        nickname: wechat_nickname, image_url: params[:wechat_avatar_url].presence
       )
     end
 
@@ -459,11 +459,15 @@ class Api::V1::AuthController < Api::BaseController
   # Filled from WeChat only when blank, on every sign-in/bind, so this never
   # clobbers something the person set themselves either here or on WeChat
   # before we last synced.
+  def wechat_nickname
+    surf_request? ? SurfProfile.nickname(params[:wechat_nickname]) : params[:wechat_nickname].presence
+  end
+
   def wechat_profile_updates(user)
     updates = {}
-    nickname = params[:wechat_nickname].presence
+    nickname = wechat_nickname
     avatar_url = params[:wechat_avatar_url].presence
-    updates[:nickname] = nickname if nickname && user.nickname.blank?
+    updates[:nickname] = nickname if nickname && (surf_request? ? !SurfProfile.nickname(user.nickname) : user.nickname.blank?)
     updates[:image_url] = avatar_url if avatar_url && user.image_url.blank?
     updates
   end
@@ -509,12 +513,17 @@ class Api::V1::AuthController < Api::BaseController
     # here: binding the number is the FIRST onboarding step and the email
     # question comes after it. Dropping `from` without carrying that across
     # would silently discard a number the user has just proved they own.
+    nickname = if surf_request?
+      SurfProfile.nickname(from.nickname) unless SurfProfile.nickname(into.nickname)
+    elsif into.nickname.blank?
+      from.nickname
+    end
     carry = {
       wechat_openid: from.wechat_openid,
       wechat_web_openid: from.wechat_web_openid,
       wechat_unionid: from.wechat_unionid,
       phone: (from.phone if into.phone.blank?),
-      nickname: (from.nickname if into.nickname.blank?),
+      nickname: nickname,
       image_url: (from.image_url if into.image_url.blank?)
     }.compact
 

@@ -6,10 +6,12 @@ class Api::V1::FormsController < Api::BaseController
   skip_before_action :authenticate!, only: :get_event_form
   before_action :authenticate_optional!, only: :get_event_form
   before_action :set_event
+  around_action :lock_registration, only: %i[save_event_form clear_event_form update_submission]
 
   # POST /api/v1/events/:event_id/form
   def save_event_form
     authorize @event, :update?
+    FormBuilder.check_revision!(@event.form, params[:revision])
 
     form = @event.form || Form.new(created_by_id: current_user.id)
     form.title = params[:title].presence || "Application Form"
@@ -23,13 +25,13 @@ class Api::V1::FormsController < Api::BaseController
       form.public_submissions = ActiveModel::Type::Boolean.new.cast(params[:public_submissions])
     end
 
-    ActiveRecord::Base.transaction do
+    ActiveRecord::Base.transaction(requires_new: true) do
       form.save!
       @event.update_column(:form_id, form.id) unless @event.form_id == form.id
       # An application form no longer implies approval: collecting answers and
       # reviewing applicants are separate choices (event.require_approval).
 
-      FormBuilder.apply_fields!(form, params[:fields])
+      FormBuilder.apply_registration_fields!(form, params[:fields])
     end
 
     render json: FormBlueprint.render(form.reload, view: :extended)
@@ -42,6 +44,8 @@ class Api::V1::FormsController < Api::BaseController
   # DELETE /api/v1/events/:event_id/form
   def clear_event_form
     authorize @event, :update?
+    FormBuilder.check_revision!(@event.form, params[:revision])
+    raise FormBuilder::Conflict if @event.form&.form_submissions&.exists?
     @event.update_column(:form_id, nil)
     head :no_content
   end
@@ -117,11 +121,12 @@ class Api::V1::FormsController < Api::BaseController
     end
 
     answers = Array(params[:form_answers])
+    FormBuilder.check_answers!(@event, answers, params[:form_revision])
     missing = missing_required_fields(answers)
     return render_error("missing required form fields: #{missing.join(', ')}") if missing.any?
 
     submission = @event.form.form_submissions.find_or_initialize_by(user_id: current_user.id)
-    ActiveRecord::Base.transaction do
+    ActiveRecord::Base.transaction(requires_new: true) do
       submission.status = participant.status == "pending" ? "pending" : "approved"
       submission.submitted_at = Time.current
       submission.save!
@@ -140,6 +145,10 @@ class Api::V1::FormsController < Api::BaseController
       answer = answers.find { |a| a[:field_id].to_s == field.id.to_s }
       field.label if answer.nil? || answer[:value].blank?
     end
+  end
+
+  def lock_registration
+    @event.with_lock { yield }
   end
 
   def set_event

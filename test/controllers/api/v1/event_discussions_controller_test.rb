@@ -122,4 +122,82 @@ class Api::V1::EventDiscussionsControllerTest < ActionDispatch::IntegrationTest
     get "/api/v1/events/#{draft.id}/discussion"
     refute_equal "EVENT_DISCUSSION_DISABLED", json_response["code"]
   end
+
+  test "explicit title survives identical text and clearing it regenerates clean summaries" do
+    post "/api/v1/events/#{@event.id}/discussion", params: { discussion: {
+      content: "一样", title: "一样", title_explicit: true, sync_to_community: true
+    } }, headers: auth_headers(@owner), as: :json
+    assert_response :created
+    assert_equal true, json_response["title_explicit"]
+    id = json_response.fetch("id")
+    patch "/api/v1/topics/#{id}", params: { topic: {
+      content: "![Surf 帖子附件](https://example.org/p.jpg)", title: ""
+    } }, headers: auth_headers(@owner), as: :json
+    assert_response :success
+    assert_equal false, json_response["title_explicit"]
+    assert_equal "图片分享", json_response["title"]
+    get "/api/v1/topics", params: { group_id: @group.id }
+    assert_equal false, json_response["data"].first["title_explicit"]
+  end
+
+  test "visibility changes filter both public lists before pagination and preserve direct access" do
+    plain = create_topic(category: @category, user: @owner)
+    linked = create_topic(category: @category, user: @owner, event: @event, sync_to_community: true)
+    @event.update!(visibility: "unlisted")
+    ["/api/v1/users/#{@owner.id}/topics", "/api/v1/topics?group_id=#{@group.id}"].each do |path|
+      get path, params: { limit: 1 }
+      assert_response :success
+      assert_equal [plain.id], json_response.fetch("data").pluck("id")
+      assert_nil json_response.dig("meta", "next_page")
+    end
+    get "/api/v1/topics/#{linked.id}"
+    assert_response :success
+    @event.update!(visibility: "normal", start_time: 2.days.ago, end_time: 1.day.ago)
+    get "/api/v1/users/#{@owner.id}/topics"
+    assert_includes json_response["data"].pluck("id"), linked.id
+  end
+
+  test "reply totals are private to each viewer on lists and detail" do
+    topic = create_topic(category: @category, user: @owner, event: @event)
+    author = create_user
+    hidden = create_reply(topic: topic, user: author)
+    hidden.flag!(by: @owner)
+    outsider = create_user
+    [[author, 1], [@owner, 1], [outsider, 0]].each do |viewer, expected|
+      get "/api/v1/events/#{@event.id}/discussion", headers: auth_headers(viewer)
+      assert_response :success
+      assert_equal expected, json_response["data"].first["replies_count"]
+      get "/api/v1/topics/#{topic.id}", headers: auth_headers(viewer)
+      assert_equal expected, json_response["replies_count"]
+    end
+    create_reply(topic: topic, user: outsider)
+    assert_equal 2, Topic.with_reply_totals(author).find(topic.id)[:viewer_reply_total]
+    assert_equal 1, Topic.with_reply_totals(outsider).find(topic.id)[:viewer_reply_total]
+    hidden.unflag!
+    assert_equal 2, Topic.with_reply_totals(outsider).find(topic.id)[:viewer_reply_total]
+    hidden.soft_delete!(by: author)
+    assert_equal 1, Topic.with_reply_totals(@owner).find(topic.id)[:viewer_reply_total]
+  end
+
+  test "unanswered collection uses the same visibility as the group list" do
+    topic = create_topic(category: @category, user: @owner)
+    author = create_user
+    create_reply(topic: topic, user: author).flag!(by: @owner)
+    [author, @owner, create_user].each_with_index do |viewer, index|
+      get "/api/v1/topics", params: { group_id: @group.id, collection: "unanswered" }, headers: auth_headers(viewer)
+      assert_response :success
+      assert_equal(index == 2 ? [topic.id] : [], json_response["data"].pluck("id"))
+    end
+  end
+
+  test "plain posts and quick discussions without titles are marked generated" do
+    post "/api/v1/topics", params: { topic: { category_id: @category.id, content: "短评" } },
+      headers: auth_headers(@owner), as: :json
+    assert_response :created
+    assert_equal false, json_response["title_explicit"]
+    post "/api/v1/events/#{@event.id}/discussion", params: { discussion: { content: "活动短评" } },
+      headers: auth_headers(@owner), as: :json
+    assert_response :created
+    assert_equal false, json_response["title_explicit"]
+  end
 end

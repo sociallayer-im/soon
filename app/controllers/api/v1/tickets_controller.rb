@@ -187,6 +187,7 @@ class Api::V1::TicketsController < Api::BaseController
     if TicketItem.exists?(event_id: @event.id, ticket_id: @ticket.id, user_id: current_user.id, status: %w[succeeded partially_refunded])
       return render_error("you already have a paid order for this ticket")
     end
+    FormBuilder.check_answers!(@event, params[:answers], params[:form_revision])
     if @event.form_id && FormBuilder.missing_required_answers?(@event.form.form_fields, params[:answers])
       return render_error("missing required form fields")
     end

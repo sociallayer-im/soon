@@ -47,4 +47,21 @@ class Api::V1::WechatMiniprogramPhoneTest < ActionDispatch::IntegrationTest
     assert_response :unauthorized
     assert_nil user.reload.phone
   end
+
+  test "Surf phone merge replaces placeholder names and preserves chosen names" do
+    host! "surf.soda.fan"
+    ["706 用户", "乔"].each_with_index do |name, index|
+      source = create_user(email: nil, name: nil, nickname: "小乌鸦", wechat_openid: "wx_#{unique_suffix}")
+      target = create_user(phone: "+861380013803#{index}", nickname: name)
+      WechatMiniprogramPhone.stub(:phone_number, target.phone) do
+        post "/api/v1/auth/wechat_miniprogram_phone", params: { phone_code: "code" }, headers: auth_headers(source)
+      end
+      assert_response :success
+      assert_equal target.id, json_response.dig("user", "id")
+      assert_equal(index.zero? ? "小乌鸦" : "乔", json_response.dig("user", "nickname"))
+      assert_equal false, json_response.dig("user", "nickname_required")
+      get "/api/v1/users/me", headers: auth_headers(target)
+      assert_equal target.reload.nickname, json_response["nickname"]
+    end
+  end
 end

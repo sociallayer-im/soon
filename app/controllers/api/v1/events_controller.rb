@@ -379,7 +379,8 @@ class Api::V1::EventsController < Api::BaseController
       scope = scope.where("events.start_time <= ?", to.end_of_day)
     end
 
-    scope
+    # A calendar page can split events with identical start times.
+    scope.order(Event.arel_table[:id].asc)
   end
 
   # Options for #show. `current_participant` is looked up rather than searched

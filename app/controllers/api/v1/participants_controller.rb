@@ -82,6 +82,7 @@ class Api::V1::ParticipantsController < Api::BaseController
 
       return render_error("registration is closed") if @event.registration_closed?
 
+      FormBuilder.check_answers!(@event, params[:form_answers], params[:form_revision])
       if @event.form_id && FormBuilder.missing_required_answers?(@event.form.form_fields, params[:form_answers])
         return render_error("missing required form fields")
       end

@@ -14,7 +14,26 @@ class Api::BaseController < ActionController::API
       header: request.headers["X-Wechat-Appid"], referer: request.referer)
   end
 
+  rescue_from FormBuilder::Conflict do
+    render json: { code: "FORM_CONFLICT", error: "表单已变更或已有报名回答，请刷新后重试" }, status: :conflict
+  end
+
   before_action :authenticate!
+  before_action :require_public_nickname
+
+  private def surf_request?
+    SurfGroupVisibility.surf_request?(request)
+  end
+
+  private def require_public_nickname
+    return unless current_user && surf_request? && (request.post? || request.patch? || request.put?)
+    # Keep login, uploads, profile completion, account recovery and payment
+    # callbacks usable while a legacy account is completing its profile.
+    return unless %w[events groups topics replies event_discussions participants campaigns comments].include?(controller_name) ||
+      (controller_name == "tickets" && action_name == "rsvp")
+    return if SurfProfile.nickname(current_user.nickname)
+    render json: { error: "请先填写昵称", code: "NICKNAME_REQUIRED", field: "nickname" }, status: :unprocessable_entity
+  end
   around_action :with_notification_actor
 
   def with_notification_actor(&block)

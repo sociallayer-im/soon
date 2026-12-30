@@ -6,7 +6,7 @@
 # path but not the other is exactly the kind of drift that makes an uploaded
 # answer render on one page and not the other.
 #
-# The list is authoritative: a field the caller no longer sends is deleted,
+# For standalone surveys only, the list is authoritative: a field the caller no longer sends is deleted,
 # **and so are the answers to it**.
 #
 # That is not a preference, it is the schema: `form_answers.form_field_id` is a
@@ -17,6 +17,45 @@
 # useless anyway: nothing would be left to say what the question had been.
 class FormBuilder
   Error = Class.new(StandardError)
+  Conflict = Class.new(StandardError)
+
+  # Caller holds the same event row lock as ticket and participant creation.
+  def self.check_revision!(form, revision)
+    return if revision.nil?
+    raise Conflict unless form && revision == form.updated_at.iso8601(6)
+  end
+
+  def self.check_answers!(event, answers, revision)
+    check_revision!(event.form, revision)
+    return if answers.blank?
+    ids = Array(answers).map { |answer| answer[:field_id].to_s }
+    raise Conflict unless event.form
+    current = event.form.form_fields.where(id: ids).pluck(:id)
+    # Preserve the legacy behavior of ignoring unrelated fields, but do not
+    # silently discard an answer whose question was just removed.
+    raise Conflict if current.empty?
+    unknown = ids - current
+    raise Conflict if unknown.any? && FormField.where(id: unknown).count != unknown.uniq.size
+  end
+
+  def self.apply_registration_fields!(form, fields)
+    incoming = Array(fields)
+    existing = form.form_fields.index_by(&:id)
+    ids = incoming.filter_map { |field| field[:id].presence&.to_s }
+    raise Conflict unless ids.uniq.size == ids.size && (ids - existing.keys).empty?
+
+    answered = FormAnswer.where(form_field_id: existing.keys).distinct.pluck(:form_field_id)
+    raise Conflict if (answered - ids).any?
+    incoming.each_with_index do |field, index|
+      previous = existing[field[:id].to_s]
+      next unless previous && answered.include?(previous.id)
+      attrs = attributes_for(field, index)
+      raise Conflict if %i[label field_type options for_admin].any? { |key| previous[key] != attrs[key] }
+    end
+
+    apply_fields!(form, incoming)
+    form.touch
+  end
 
   def self.apply_fields!(form, fields)
     fields = Array(fields)

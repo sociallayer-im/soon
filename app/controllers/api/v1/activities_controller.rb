@@ -1,7 +1,7 @@
 class Api::V1::ActivitiesController < Api::BaseController
   # GET /api/v1/activities
   def index
-    render_collection Activity.for_receiver(current_user).includes(:initiator, :item).order(created_at: :desc, id: :desc), blueprint: ActivityBlueprint, viewer: current_user
+    render_collection Activity.for_receiver(current_user).includes(:initiator, :item).order(created_at: :desc, id: :desc), blueprint: ActivityBlueprint, viewer: current_user, targets: {}
   end
 
   # Private submission receipt. Recipient ownership, not public content

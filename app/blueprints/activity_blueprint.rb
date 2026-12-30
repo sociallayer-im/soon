@@ -4,8 +4,16 @@ class ActivityBlueprint < Blueprinter::Base
   # the post or event title (surf-mini#8).
   WITHHELD = "原内容已删除或无权查看".freeze
 
-  def self.withheld?(notice, viewer)
-    notice.item_type == "Topic" && viewer && SiteNotifications.target(notice, viewer).nil?
+  def self.target_for(notice, options)
+    viewer = options[:viewer]
+    return unless viewer
+    cache = options[:targets]
+    return SiteNotifications.target(notice, viewer) unless cache
+    cache.fetch(notice.id) { cache[notice.id] = SiteNotifications.target(notice, viewer) }
+  end
+
+  def self.withheld?(notice, options)
+    notice.item_type == "Topic" && options[:viewer] && target_for(notice, options).nil?
   end
 
   identifier :id
@@ -14,18 +22,19 @@ class ActivityBlueprint < Blueprinter::Base
 
   field :payload do |notice, options|
     payload = notice.payload.to_h
-    withheld?(notice, options[:viewer]) ? payload.except("body") : payload
+    withheld?(notice, options) ? {} : payload
   end
   field :target do |notice, options|
-    SiteNotifications.target(notice, options[:viewer]) if options[:viewer]
+    target_for(notice, options)
   end
-  field :title do |notice|
+  field :title do |notice, options|
+    next WITHHELD if withheld?(notice, options)
     notice.payload.to_h["title"] if notice.action.start_with?("surf/")
   end
   field :content do |notice, options|
     next unless notice.action.start_with?("surf/")
 
-    withheld?(notice, options[:viewer]) ? WITHHELD : notice.payload.to_h["body"]
+    withheld?(notice, options) ? WITHHELD : notice.payload.to_h["body"]
   end
 
   association :initiator, blueprint: UserBlueprint

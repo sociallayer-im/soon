@@ -76,7 +76,7 @@ class Api::V1::FormsControllerTest < ActionDispatch::IntegrationTest
     assert form.form_fields.exists?(label: "Brand new field")
   end
 
-  test "save_event_form can remove a question people have already answered" do
+  test "save_event_form protects answered questions across all registration edits" do
     applicant = create_user
     post "/api/v1/events/#{@event.id}/form",
       params: { title: "RSVP", fields: [{ label: "Why?" }, { label: "Dietary needs" }] },
@@ -92,17 +92,25 @@ class Api::V1::FormsControllerTest < ActionDispatch::IntegrationTest
       headers: auth_headers(applicant), as: :json
     assert_response :created
 
-    # form_answers.form_field_id is a foreign key with no cascade, so deleting
-    # the field alone raised ForeignKeyViolation — an organizer tidying up
-    # their form after applications started got a 500 and lost the whole edit.
-    post "/api/v1/events/#{@event.id}/form",
-      params: { title: "RSVP", fields: [{ id: why.id, label: "Why?" }] },
-      headers: auth_headers(@owner), as: :json
+    url = "/api/v1/events/#{@event.id}/form"
+    fields = [why, diet].map { |field| { id: field.id, label: field.label } }
+    [fields.take(1), [fields.first.merge(field_type: "date"), fields.last],
+     [fields.first.merge(label: "Changed"), fields.last]].each do |changes|
+      post url, params: { fields: changes }, headers: auth_headers(@owner), as: :json
+      assert_response :conflict
+      assert_equal "FORM_CONFLICT", json_response["code"]
+    end
+    delete url, headers: auth_headers(@owner)
+    assert_response :conflict
+    assert_equal form.id, @event.reload.form_id
+    revision = form.reload.updated_at.iso8601(6)
+    post url, params: { fields: fields.reverse, revision: revision }, headers: auth_headers(@owner), as: :json
     assert_response :success
-    assert_equal ["Why?"], json_response["fields"].map { |f| f["label"] }
-
-    submission = FormSubmission.find_by(form_id: form.id, user_id: applicant.id)
-    assert_equal ["curious"], submission.form_answers.map(&:value)
+    assert_equal [diet.id, why.id], form.reload.form_fields.pluck(:id)
+    post url, params: { fields: fields, revision: revision }, headers: auth_headers(@owner), as: :json
+    assert_response :conflict
+    submission = FormSubmission.find_by!(form_id: form.id, user_id: applicant.id)
+    assert_equal ["curious", "none"], submission.form_answers.pluck(:value).sort
   end
 
   # ---- editing my own application ----
@@ -485,5 +493,37 @@ class Api::V1::FormsControllerTest < ActionDispatch::IntegrationTest
     get "/api/v1/events/#{@event.id}/form/submissions", headers: auth_headers(@owner)
     assert_response :success
     assert_equal 1, json_response.size
+  end
+
+  test "closing first rejects registration with a stale answer and no participant is created" do
+    form = create_form
+    field = create_form_field(form: form)
+    @event.update_column(:form_id, form.id)
+    delete "/api/v1/events/#{@event.id}/form", headers: auth_headers(@owner)
+    assert_response :no_content
+    guest = create_user
+    post "/api/v1/events/#{@event.id}/participants",
+      params: { form_answers: [{ field_id: field.id, value: "old" }] },
+      headers: auth_headers(guest), as: :json
+    assert_response :conflict
+    assert_equal "FORM_CONFLICT", json_response["code"]
+    assert_not @event.participants.exists?(user: guest)
+  end
+
+  test "a choice cannot be replaced after submission through either editor" do
+    form = create_form(created_by_id: @owner.id)
+    field = create_form_field(form: form, field_type: "select", options: %w[yes no])
+    @event.update_column(:form_id, form.id)
+    post "/api/v1/events/#{@event.id}/participants",
+      params: { form_answers: [{ field_id: field.id, value: "yes" }] },
+      headers: auth_headers(create_user), as: :json
+    assert_response :created
+    change = { fields: [{ id: field.id, label: field.label, field_type: "select", options: %w[other no] }] }
+    post "/api/v1/events/#{@event.id}/form", params: change, headers: auth_headers(@owner), as: :json
+    assert_response :conflict
+    patch "/api/v1/forms/#{form.slug}", params: change, headers: auth_headers(@owner), as: :json
+    assert_response :conflict
+    assert_equal %w[yes no], field.reload.options
+    assert_equal ["yes"], FormAnswer.where(form_field_id: field.id).pluck(:value)
   end
 end

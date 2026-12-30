@@ -3,7 +3,7 @@ class WechatMiniprogramIdentity < ApplicationRecord
   belongs_to :user
 
   # The AppID and both identifiers come from the server-side code exchange.
-  def self.resolve!(appid:, openid:, unionid:, profile:)
+  def self.resolve!(appid:, openid:, unionid:, profile:, surf: false)
     transaction do
       mapping = find_by(appid: appid, openid: openid)
       account = mapping&.user
@@ -28,7 +28,10 @@ class WechatMiniprogramIdentity < ApplicationRecord
       if original && account.wechat_openid.blank? && !exists?(openid: openid) && (!legacy || legacy == account)
         account.wechat_openid = openid
       end
-      profile.each { |key, value| account[key] = value if value.present? && account[key].blank? }
+      profile.each do |key, value|
+        missing = surf && key.to_s == "nickname" ? !SurfProfile.nickname(account.nickname) : account[key].blank?
+        account[key] = value if value.present? && missing
+      end
       if account.new_record?
         mapping = account.wechat_miniprogram_identities.build(appid: appid, openid: openid)
       end

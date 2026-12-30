@@ -80,10 +80,19 @@ class Api::V1::StandaloneFormsController < Api::BaseController
   def update
     return render_forbidden unless manages_form?
 
-    apply_form_attributes(@form)
     ActiveRecord::Base.transaction do
+      event = Event.lock.find_by(form_id: @form.id)
+      @form.lock!
+      FormBuilder.check_revision!(@form, params[:revision]) if event
+      apply_form_attributes(@form)
       @form.save!
-      FormBuilder.apply_fields!(@form, params[:fields]) if params.key?(:fields)
+      if params.key?(:fields)
+        if event
+          FormBuilder.apply_registration_fields!(@form, params[:fields])
+        else
+          FormBuilder.apply_fields!(@form, params[:fields])
+        end
+      end
     end
     render json: FormBlueprint.render(@form.reload, view: :extended, can_edit: true)
   rescue FormBuilder::Error => e
