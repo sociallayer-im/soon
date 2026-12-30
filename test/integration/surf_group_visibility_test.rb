@@ -46,10 +46,7 @@ class SurfGroupCreationTest < ActionDispatch::IntegrationTest
   test "a Surf application gets a public board and stays hidden until allowlisted" do
     user = create_user(nickname: "小乔")
     host! "surf.soda.fan"
-    attrs = {nickname: "测试群组", featured_image_url: "https://example.org/cover.jpg"}
-    post "/api/v1/groups", params: {group: attrs}, headers: auth_headers(user)
-    assert_equal "image_url", json_response["field"]
-    post "/api/v1/groups", params: {group: attrs.merge(image_url: "https://example.org/avatar.jpg")}, headers: auth_headers(user)
+    post "/api/v1/groups", params: { group: { nickname: "测试群组" } }, headers: auth_headers(user)
     assert_response :created
     group = Group.find(json_response.fetch("id"))
     assert_equal "pending", group.review_status
@@ -80,58 +77,36 @@ class SurfProfileTest < ActionDispatch::IntegrationTest
     assert_equal "706小乔", json_response["nickname"]
     assert_equal false, json_response["nickname_required"]
   end
-  test "Surf validates each image independently without blocking legacy settings" do
-    previous = ENV["SURF_GROUP_IDS"]
-    ENV["SURF_GROUP_IDS"] = "*"
-    host! "surf.soda.fan"
-    user = create_user(nickname: "小乔")
-    group = create_group(owner: user, image_url: "https://example.org/original.png")
-    headers = auth_headers(user)
-    path = "/api/v1/groups/#{group.id}"
-    patch path, params: { group: { discussion_enabled: true } }, headers: headers
-    assert_response :success
-    patch path, params: { group: { featured_image_url: "https://example.org/assets/defaults/paper-1.svg" } }, headers: headers
-    assert_equal "featured_image_url", json_response["field"]
-    patch path, params: { group: { featured_image_url: "https://example.org/cover.jpg" } }, headers: headers
-    assert_response :success
-    assert_equal group.image_url, json_response["image_url"]
-    patch path, params: { group: { logo_url: "https://example.org/logo.jpg" } }, headers: headers
-    assert_response :success
-    get path, headers: headers
-    assert_equal "https://example.org/cover.jpg", json_response["featured_image_url"]
-    assert_equal "https://example.org/logo.jpg", json_response["logo_url"]
-  ensure
-    ENV["SURF_GROUP_IDS"] = previous
-  end
 
-  test "Surf resubmission validates persisted artwork before changing review state" do
+  test "Surf group artwork is optional and each field can change independently" do
     previous = ENV["SURF_GROUP_IDS"]
     ENV["SURF_GROUP_IDS"] = "*"
     host! "surf.soda.fan"
     user = create_user(nickname: "小乔")
-    group = create_group(owner: user, review_status: "rejected", active: false, review_reason: "补图")
-    path = "/api/v1/groups/#{group.id}"
     headers = auth_headers(user)
     cover = "https://example.org/cover.jpg"
     avatar = "https://example.org/avatar.jpg"
-    [[nil, avatar, "featured_image_url"], [cover, nil, "logo_url"],
-     [cover, "https://example.org/assets/defaults/group-avatar.png", "logo_url"]].each do |image, logo, field|
-      group.update_columns(featured_image_url: image, logo_url: logo, image_url: nil)
-      assert_no_difference -> { group.group_review_logs.count } do
-        post "#{path}/resubmit", params: { group: { featured_image_url: cover, logo_url: avatar } }, headers: headers, as: :json
-        assert_response :unprocessable_entity
-        assert_equal "GROUP_IMAGE_REQUIRED", json_response["code"]
-        assert_equal field, json_response["field"]
-      end
-      assert_equal "rejected", group.reload.review_status
-      assert_equal "补图", group.review_reason
-    end
-    group.update_columns(logo_url: nil, image_url: avatar)
-    assert_difference -> { group.group_review_logs.count }, 1 do
-      post "#{path}/resubmit", headers: headers
-      assert_response :success
-    end
+    post "/api/v1/groups", params: { group: { nickname: "单图群组", image_url: avatar } }, headers: headers
+    assert_response :created
+    assert_equal avatar, json_response["image_url"]
+    assert json_response["featured_image_url"].blank?
+
+    group = create_group(owner: user, review_status: "rejected", active: false, review_reason: "资料")
+    path = "/api/v1/groups/#{group.id}"
+    post "#{path}/resubmit", headers: headers
+    assert_response :success
     assert_equal "pending", group.reload.review_status
+    patch path, params: { group: { featured_image_url: cover } }, headers: headers
+    assert_response :success
+    assert json_response["logo_url"].blank?
+    patch path, params: { group: { logo_url: avatar } }, headers: headers
+    assert_response :success
+    assert_equal cover, json_response["featured_image_url"]
+    assert_equal avatar, json_response["logo_url"]
+    patch path, params: { group: { featured_image_url: "" } }, headers: headers
+    assert_response :success
+    assert json_response["featured_image_url"].blank?
+    assert_equal avatar, json_response["logo_url"]
   ensure
     ENV["SURF_GROUP_IDS"] = previous
   end

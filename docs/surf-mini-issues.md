@@ -6,7 +6,7 @@
 
 登录、绑定、合并与读取本人资料时，检查用户对象的 `nickname_required`。公开昵称缺失或为占位名时，仍可登录、上传、绑定和补资料。发布和报名等写操作可能返回 422，错误码为 `NICKNAME_REQUIRED`。显式保存无效昵称返回 `INVALID_NICKNAME`。用户名和头像仍可选。
 
-Surf 新建群组使用 `featured_image_url` 和 `image_url`，编辑头像用 `logo_url`。图片校验失败返回 422 和 `GROUP_IMAGE_REQUIRED`，按 `field` 定位。历史群组未修改图片时仍可调整其他设置。上线前确认旧客户端已能上传两张图片。
+群组头像和封面均选填。新建时可传 `image_url` 和 `featured_image_url`，编辑头像优先使用 `logo_url`。未上传的图片由小程序根据品牌和群组 ID 在本地展示，默认图不写入数据库。
 
 ## 报名表（#11）
 

@@ -113,7 +113,6 @@ class Api::V1::GroupsController < Api::BaseController
     end
     group = Group.new(attrs.merge(review_status: "pending", active: false))
     authorize group
-    return if surf_request? && missing_artwork?(attrs, nil)
     group.name = "g#{SecureRandom.hex(9)}" if group.name.blank?
     return render_error("you do not manage the parent group", status: :forbidden) unless parent_ok?(group.parent_id)
 
@@ -147,8 +146,6 @@ class Api::V1::GroupsController < Api::BaseController
     authorize @group, :manage?
     @group.with_lock do
       return render_error("仅已拒绝的申请可重新提交", status: :conflict) unless @group.review_status == "rejected"
-      # Resubmission reviews the saved profile, never unsaved request attributes.
-      return if surf_request? && missing_artwork?({}, @group)
       @group.group_review_logs.create!(reviewer: current_user, decision: "resubmitted", reason: @group.review_reason)
       @group.update!(review_status: "pending", active: false, review_reason: nil, reviewed_at: nil, reviewed_by_id: nil)
       ReviewNotifications.submitted(@group, applicant: current_user)
@@ -162,7 +159,6 @@ class Api::V1::GroupsController < Api::BaseController
     return render_error("you do not manage the parent group", status: :forbidden) unless parent_ok?(group_params[:parent_id])
 
     attrs = group_params
-    return if surf_request? && attrs.keys.intersect?(%w[image_url logo_url featured_image_url]) && missing_artwork?(attrs, @group)
     # A group's handle is its address (sola.day/group/<name>, every shared
     # link, the domains registry) and is fixed once chosen; the create screen
     # says so. Sending the same name back, as edit forms do, is fine.
@@ -258,20 +254,6 @@ class Api::V1::GroupsController < Api::BaseController
     :opening_hours, :address, :allow_event_requests, :public_contact,
     { public_links: [ :kind, :label, :url ] }
   ].freeze
-
-  def missing_artwork?(attrs, group)
-    cover = attrs.fetch(:featured_image_url, group&.featured_image_url)
-    logo = attrs.fetch(:logo_url) { group&.logo_url.presence || attrs.fetch(:image_url, group&.image_url) }
-    field = if !SurfProfile.image?(cover)
-      "featured_image_url"
-    elsif !SurfProfile.image?(logo)
-      group ? "logo_url" : "image_url"
-    end
-    return false unless field
-    render json: { error: field == "featured_image_url" ? "请上传群组封面" : "请上传群组头像",
-                   code: "GROUP_IMAGE_REQUIRED", field: field }, status: :unprocessable_entity
-    true
-  end
 
   def group_params
     permitted = params.require(:group).permit(:name, :nickname, :timezone, :location, :city, :latitude, :longitude,
