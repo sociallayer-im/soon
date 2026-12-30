@@ -103,4 +103,36 @@ class SurfProfileTest < ActionDispatch::IntegrationTest
   ensure
     ENV["SURF_GROUP_IDS"] = previous
   end
+
+  test "Surf resubmission validates persisted artwork before changing review state" do
+    previous = ENV["SURF_GROUP_IDS"]
+    ENV["SURF_GROUP_IDS"] = "*"
+    host! "surf.soda.fan"
+    user = create_user(nickname: "小乔")
+    group = create_group(owner: user, review_status: "rejected", active: false, review_reason: "补图")
+    path = "/api/v1/groups/#{group.id}"
+    headers = auth_headers(user)
+    cover = "https://example.org/cover.jpg"
+    avatar = "https://example.org/avatar.jpg"
+    [[nil, avatar, "featured_image_url"], [cover, nil, "logo_url"],
+     [cover, "https://example.org/assets/defaults/group-avatar.png", "logo_url"]].each do |image, logo, field|
+      group.update_columns(featured_image_url: image, logo_url: logo, image_url: nil)
+      assert_no_difference -> { group.group_review_logs.count } do
+        post "#{path}/resubmit", params: { group: { featured_image_url: cover, logo_url: avatar } }, headers: headers, as: :json
+        assert_response :unprocessable_entity
+        assert_equal "GROUP_IMAGE_REQUIRED", json_response["code"]
+        assert_equal field, json_response["field"]
+      end
+      assert_equal "rejected", group.reload.review_status
+      assert_equal "补图", group.review_reason
+    end
+    group.update_columns(logo_url: nil, image_url: avatar)
+    assert_difference -> { group.group_review_logs.count }, 1 do
+      post "#{path}/resubmit", headers: headers
+      assert_response :success
+    end
+    assert_equal "pending", group.reload.review_status
+  ensure
+    ENV["SURF_GROUP_IDS"] = previous
+  end
 end

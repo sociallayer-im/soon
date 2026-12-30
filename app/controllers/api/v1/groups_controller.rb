@@ -147,6 +147,8 @@ class Api::V1::GroupsController < Api::BaseController
     authorize @group, :manage?
     @group.with_lock do
       return render_error("仅已拒绝的申请可重新提交", status: :conflict) unless @group.review_status == "rejected"
+      # Resubmission reviews the saved profile, never unsaved request attributes.
+      return if surf_request? && missing_artwork?({}, @group)
       @group.group_review_logs.create!(reviewer: current_user, decision: "resubmitted", reason: @group.review_reason)
       @group.update!(review_status: "pending", active: false, review_reason: nil, reviewed_at: nil, reviewed_by_id: nil)
       ReviewNotifications.submitted(@group, applicant: current_user)
