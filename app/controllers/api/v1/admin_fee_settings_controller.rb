@@ -32,16 +32,13 @@ class Api::V1::AdminFeeSettingsController < Api::BaseController
         return render_error("费率合计须在 0% 至 100% 之间，最多两位小数")
       end
     end
-    if params[:effective_at].present?
-      scheduled = Time.iso8601(params[:effective_at].to_s) rescue nil
-      return render_error("请选择未来的生效时间") unless scheduled && scheduled > Time.current
-    end
+    return render_error("仅支持立即生效，请移除指定时间后重试") if params[:effective_at].present?
 
     WechatFeeRule.transaction do
       WechatFeeRule.connection.execute("SELECT pg_advisory_xact_lock(706, 3101)")
       return render_error("费率已变更，请刷新后再操作", status: :conflict) unless params[:revision] == revision
 
-      @rules.create!(user_id: current_user.id, wechat_bps: w, platform_bps: p, effective_at: scheduled || Time.current)
+      @rules.create!(user_id: current_user.id, wechat_bps: w, platform_bps: p, effective_at: Time.current)
     end
     show
   end

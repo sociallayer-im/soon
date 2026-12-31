@@ -23,16 +23,19 @@ class Api::V1::AdminFeeSettingsTest < ActionDispatch::IntegrationTest
     assert_response :success
   end
 
-  test "platform default, scheduled override, inheritance and old snapshots" do
+  test "platform default, immediate override, inheritance and old snapshots" do
     first = order
     assert_equal [100,300,100,300,9600], first.values_at(:wechat_fee_bps,:platform_fee_bps,:wechat_fee_cents,:platform_fee_cents,:organizer_net_cents)
     change_rule("global", wechat_bps: 60, platform_bps: 250)
     assert_equal 250, json_response["platform_bps"]
     second = order
     assert_equal 9690, second.organizer_net_cents
-    change_rule(@group.id, wechat_bps: 60, platform_bps: 0, effective_at: 1.hour.from_now.iso8601)
-    assert_equal 250, json_response["platform_bps"]
-    travel 2.hours
+    assert_no_difference "WechatFeeRule.count" do
+      patch @url, params: {group_id: @group.id, revision: json_response.fetch("revision"),
+        wechat_bps: 60, platform_bps: 0, effective_at: 1.hour.from_now.iso8601}, headers: auth_headers(@admin), as: :json
+      assert_response :unprocessable_entity
+    end
+    change_rule(@group.id, wechat_bps: 60, platform_bps: 0)
     assert_equal 9940, order.organizer_net_cents
     assert_equal 29230, Withdrawal.position(@group)[:net]
     assert_equal 400, Ticketing::RefundTerms.for(first.reload, covered: 10000).fee
