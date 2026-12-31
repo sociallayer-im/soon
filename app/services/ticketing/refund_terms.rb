@@ -29,21 +29,18 @@ module Ticketing
     end
 
     # `covered` is the part of the order being refunded, in minor units.
-    def self.for(item, covered:)
+    def self.for(item, covered:, remaining: item.amount.to_i)
       mode = mode_for(item)
-      fee = mode == "none" ? 0 : fee_on(covered)
+      fee = mode == "none" ? 0 : covered - net_reduction(item, remaining, covered)
       Terms.new(payout: mode == "buyer" ? covered - fee : covered,
                 fee: fee, bearer: fee.zero? ? nil : mode, mode: mode)
     end
 
-    # The same rounding the balance uses, so a fee kept here and the fee the
-    # group would have been charged on that money are the same number.
-    def self.fee_on(amount)
-      amount - amount * Withdrawal::NET_NUM / Withdrawal::NET_DEN
-    end
-
-    def self.fee_percent
-      100 - Withdrawal::NET_NUM * 100 / Withdrawal::NET_DEN
+    # Differences telescope, so splitting a refund cannot charge extra cents.
+    def self.net_reduction(item, remaining, covered)
+      rates = item.fee_rates
+      return rates.net(covered) if item.legacy_fee_pool? || item.wechat_fee_bps.nil?
+      rates.net(remaining) - rates.net(remaining - covered)
     end
   end
 end

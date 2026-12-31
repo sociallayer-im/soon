@@ -31,13 +31,6 @@ class Withdrawal < ApplicationRecord
   # email or a phone number), and the operator, not a regex, is the judge.
   before_validation :normalize_bank_details, on: :create
 
-  # WeChat takes 1%, sola takes 3% of NET revenue (gross minus whatever was
-  # refunded back to the buyer) — see WECHAT_MERCHANT_MATERIALS.md. Kept as
-  # integer numerator/denominator, not a Float, because Float can't represent
-  # 0.96 exactly and this decides how much money changes hands.
-  NET_NUM = 96
-  NET_DEN = 100
-
   # Groups this user organizes (owner/manager) — the groups whose WeChat
   # balance they may view/withdraw. Parent-group managers are deliberately
   # not expanded to child groups here (unlike GroupPolicy#manage? elsewhere)
@@ -90,18 +83,22 @@ class Withdrawal < ApplicationRecord
   # (F_buyer withheld from the buyer, F_org charged to the group):
   #
   #   kept     = A − P − F_buyer          the part of the order not refunded
-  #   group's  = kept × 96% − F_org
+  #   group's  = sum of retained net amounts − F_org
   #
   # A refund that keeps no fee (mode "none", and every refund made before the
-  # modes existed) reduces to the old rule, 96% of what was not refunded.
+  # modes existed) reduces to the old rule, the net of what was not refunded.
   # Refunds count while pending as well as once succeeded: a pending one has
   # been sent to WeChat and leaves the merchant account within minutes.
   #
   # F_org is summed over fully refunded orders too. Such an order holds no
   # money, but in "organizer" mode the fee on it is still owed.
   def self.position(group, currency: "cny", settled_only: false)
-    live = wechat_orders(group, statuses: %w[succeeded partially_refunded], currency: currency, settled_only: settled_only)
     every = wechat_orders(group, statuses: %w[succeeded partially_refunded refunded], currency: currency, settled_only: settled_only)
+    order_totals(every)
+  end
+
+  def self.order_totals(every)
+    live = every.where.not(status: "refunded")
     counted = %w[succeeded pending]
 
     gross = live.sum(:amount)
@@ -111,7 +108,18 @@ class Withdrawal < ApplicationRecord
     organizer_fees = Refund.where(ticket_item_id: every.select(:id), status: counted, fee_bearer: "organizer").sum(:fee_amount)
 
     kept = gross - paid.values.sum - buyer_fees
-    after_fee = kept * NET_NUM / NET_DEN
+    # Per-order retained amounts after partial refunds. Pre-migration orders
+    # remain one pool at the original rate, preserving historical rounding.
+    covered = refunds.group(:ticket_item_id).select("ticket_item_id, SUM(#{Refund::COVERED_SQL}) AS covered")
+    amounts = TicketItem.unscoped.from(live.select("ticket_items.*"), :ticket_items).joins("LEFT JOIN (#{covered.to_sql}) AS paid_back ON paid_back.ticket_item_id = ticket_items.id")
+    # PostgreSQL integer division rounds each new order down to whole cents.
+    retained = "(ticket_items.amount::bigint - COALESCE(paid_back.covered, 0))"
+    legacy = "ticket_items.legacy_fee_pool OR ticket_items.wechat_fee_bps IS NULL"
+    pooled, individual = amounts.pick(
+      Arel.sql("SUM(CASE WHEN #{legacy} THEN #{retained} ELSE 0 END)"),
+      Arel.sql("SUM(CASE WHEN #{legacy} THEN 0 ELSE #{retained} * (10000 - ticket_items.wechat_fee_bps - ticket_items.platform_fee_bps) / 10000 END)")
+    )
+    after_fee = WechatFeeRule::ORIGINAL.net(pooled.to_i) + individual.to_i
     {
       gross: gross,
       refunded: paid["succeeded"].to_i,
@@ -146,6 +154,7 @@ class Withdrawal < ApplicationRecord
   # what came in, what went back to buyers, what the fees were, what is still
   # held until its event ends, and what has already been asked for or paid.
   def self.breakdown(group, currency: "cny")
+    rates = WechatFeeRule.current(group.id)
     total = position(group, currency: currency)
     settled = position(group, currency: currency, settled_only: true)
     by_status = where(group: group, currency: currency, status: %w[pending completed]).group(:status).sum(:amount)
@@ -160,7 +169,7 @@ class Withdrawal < ApplicationRecord
       refunded_amount: total[:refunded],
       refunding_amount: total[:refunding],
       fee_amount: total[:service_fee],
-      fee_percent: Ticketing::RefundTerms.fee_percent,
+      fee_percent: rates.percent, wechat_fee_bps: rates.wechat_bps, platform_fee_bps: rates.platform_bps,
       refund_fee_amount: total[:refund_fees],
       refund_fee_mode: group.wechat_refund_fee_mode,
       # Paid for events that have not ended yet (or passes bought in the last

@@ -7,7 +7,7 @@ class TicketItemBlueprint < Blueprinter::Base
          :original_price, :protocol, :created_at, :group_pass_revoked_at,
          # As charged, not as currently configured — an order keeps the
          # currency it was taken in. nil on crypto orders.
-         :currency, :reserved_until
+         :currency, :reserved_until, :wechat_fee_bps, :platform_fee_bps, :wechat_fee_cents, :platform_fee_cents, :organizer_net_cents, :legacy_fee_pool
 
   view :with_profile do
     association :user, blueprint: UserBlueprint
@@ -65,8 +65,8 @@ class TicketItemBlueprint < Blueprinter::Base
     field :refund_fee_mode do |item, _options|
       Ticketing::RefundTerms.mode_for(item)
     end
-    field :refund_fee_percent do |_item, _options|
-      Ticketing::RefundTerms.fee_percent
+    field :refund_fee_percent do |item, _options|
+      item.fee_rates.percent
     end
 
     # Ordered oldest-first so the client can render them as a timeline without

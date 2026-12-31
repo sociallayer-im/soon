@@ -10,8 +10,8 @@ class GroupBlueprint < Blueprinter::Base
   # events, and both sides of a sale need it there: the buyer before paying,
   # the organizer when pricing a ticket. Read-only — see AdminRefundFeesController.
   field :wechat_refund_fee_mode
-  field :wechat_refund_fee_percent do |_group|
-    Ticketing::RefundTerms.fee_percent
+  field :wechat_refund_fee_percent do |group|
+    WechatFeeRule.current(group.id).percent
   end
 
   # The admin list of refund-fee rules: just enough to recognise the group.

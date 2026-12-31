@@ -150,6 +150,7 @@ class Api::V1::EventsController < Api::BaseController
     apply_publication_review(event, attrs[:status])
 
     ActiveRecord::Base.transaction do
+      return if duplicate_publication?(event)
       error = reference_error(event)
       raise InvalidBooking, error if error
       event.save!
@@ -182,6 +183,7 @@ class Api::V1::EventsController < Api::BaseController
       # Publishing a draft/archived event is a submission, and a pending one
       # stays pending until a manager decides — regardless of endpoint.
       apply_publication_review(@event)
+      return if duplicate_publication?(@event)
       if (err = reference_error(@event))
         return render_error(err)
       end
@@ -472,6 +474,26 @@ class Api::V1::EventsController < Api::BaseController
 
   def calendar_relevant_change?
     (@event.saved_changes.keys & CALENDAR_FIELDS).any?
+  end
+
+  # Creation receipts cover retries with the same key. Reopening the composer
+  # generates a new key, so serialize fresh submissions for the same time slot.
+  def duplicate_publication?(event)
+    return false unless %w[published pending].include?(event.status)
+    return false if %w[published pending].include?(event.status_in_database) && event.persisted?
+    return false unless event.start_time && event.end_time && event.title.present?
+
+    slot = event.attributes.slice("owner_id", "group_id", "start_time", "end_time")
+    lock = Digest::SHA256.hexdigest(["event-publication", slot["owner_id"], slot["group_id"], event.start_time.to_i].join(":"))[0, 15].to_i(16)
+    Event.connection.execute("SELECT pg_advisory_xact_lock(#{lock})")
+    match = Event.where(slot).where(status: %w[published pending], updated_at: 10.minutes.ago..)
+      .where(event.attributes.slice("title", "place_id", "venue_id", "track_id", "meeting_url", "content"))
+      .where.not(id: event.id).order(created_at: :asc).first
+    return false unless match
+
+    render json: { error: "相同活动已提交，请在我的活动中查看，无需重复发布。",
+                   code: "DUPLICATE_EVENT", existing_event_id: match.id }, status: :conflict
+    true
   end
 
   def event_params

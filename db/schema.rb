@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_30_010000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_31_010000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -1724,15 +1724,20 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_30_010000) do
     t.string "discount_data"
     t.integer "discount_value"
     t.string "event_id"
+    t.string "fee_rule_id"
     t.string "group_id"
     t.datetime "group_owner_notified_at"
     t.datetime "group_pass_revoked_at"
     t.boolean "inventory_reserved", default: true, null: false
+    t.boolean "legacy_fee_pool", default: false, null: false
+    t.integer "organizer_net_cents"
     t.decimal "original_price", precision: 40
     t.datetime "paid_at"
     t.string "participant_id"
     t.string "payment_method_id"
     t.string "payment_provider", comment: "stripe | evm | free"
+    t.integer "platform_fee_bps"
+    t.integer "platform_fee_cents"
     t.string "pricing_reason"
     t.uuid "pricing_version"
     t.string "private_track_ids", default: [], null: false, array: true
@@ -1753,6 +1758,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_30_010000) do
     t.string "txhash"
     t.datetime "updated_at", null: false
     t.string "user_id"
+    t.integer "wechat_fee_bps"
+    t.integer "wechat_fee_cents"
     t.string "wechat_pay_setting_id", comment: "the merchant that took the money; refunds go back through it"
     t.index ["coupon_id"], name: "index_ticket_items_on_coupon_id"
     t.index ["event_id", "status"], name: "index_ticket_items_on_event_id_and_status"
@@ -1989,6 +1996,18 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_30_010000) do
     t.index ["receiver_id"], name: "index_vouchers_on_receiver_id"
     t.index ["ref_id"], name: "index_vouchers_on_ref_id", where: "(ref_id IS NOT NULL)"
     t.index ["sender_id"], name: "index_vouchers_on_sender_id"
+  end
+
+  create_table "wechat_fee_rules", id: :string, force: :cascade do |t|
+    t.datetime "created_at", null: false
+    t.datetime "effective_at", null: false
+    t.string "group_id"
+    t.integer "platform_bps"
+    t.datetime "updated_at", null: false
+    t.string "user_id", null: false
+    t.integer "wechat_bps"
+    t.index ["group_id", "effective_at"], name: "index_wechat_fee_rules_on_group_id_and_effective_at"
+    t.check_constraint "group_id IS NOT NULL AND wechat_bps IS NULL AND platform_bps IS NULL OR wechat_bps IS NOT NULL AND platform_bps IS NOT NULL AND wechat_bps >= 0 AND platform_bps >= 0 AND (wechat_bps + platform_bps) <= 10000", name: "valid_wechat_rates"
   end
 
   create_table "wechat_miniprogram_identities", force: :cascade do |t|

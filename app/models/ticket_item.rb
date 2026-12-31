@@ -6,6 +6,19 @@ class TicketItem < ApplicationRecord
   end
 
   include SiteNotifiable
+
+  attr_readonly :wechat_fee_bps, :platform_fee_bps, :wechat_fee_cents, :platform_fee_cents,
+                :organizer_net_cents, :fee_rule_id, :legacy_fee_pool
+  before_create :snapshot_wechat_fees, if: -> { payment_provider == "wechat" }
+
+  def fee_rates
+    return WechatFeeRule::ORIGINAL unless wechat_fee_bps
+    WechatFeeRule::Rates.new(wechat_fee_bps, platform_fee_bps, fee_rule_id)
+  end
+
+  def snapshot_wechat_fees
+    self.attributes = WechatFeeRule.current(event&.group_id || group_id).snapshot(amount.to_i)
+  end
   belongs_to :user, optional: true
   belongs_to :ticket
   belongs_to :event, optional: true

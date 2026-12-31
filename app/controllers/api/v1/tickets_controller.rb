@@ -586,7 +586,7 @@ class Api::V1::TicketsController < Api::BaseController
       amount = !self_service && !application && params[:amount].present? ? params[:amount].to_i : remaining
       return render_error("invalid refund amount") unless amount.positive? && amount <= remaining
 
-      terms = Ticketing::RefundTerms.for(ticket_item, covered: amount)
+      terms = Ticketing::RefundTerms.for(ticket_item, covered: amount, remaining: remaining)
       return render_error("refund amount is too small to cover the service fee") unless terms.payout.positive?
 
       # A WeChat refund is paid out of the platform's pooled account. If the
@@ -597,7 +597,7 @@ class Api::V1::TicketsController < Api::BaseController
       # the platform nothing it has to pay out.
       if ticket_item.payment_provider == "wechat" && (pool = Ticketing::RefundTerms.group_for(ticket_item))
         pool.lock!
-        needed = amount * Withdrawal::NET_NUM / Withdrawal::NET_DEN
+        needed = Ticketing::RefundTerms.net_reduction(ticket_item, remaining, amount)
         if Withdrawal.unclaimed_funds(pool, currency: ticket_item.currency || "cny") < needed
           return render json: { code: "INSUFFICIENT_GROUP_BALANCE",
             error: mini_program_text("this group's WeChat Pay balance has already been withdrawn and cannot cover the refund") },
@@ -842,7 +842,7 @@ class Api::V1::TicketsController < Api::BaseController
     remaining = item.amount.to_i - refunds.select { |refund| refund.status == "succeeded" }.sum(&:covered_amount)
     # What the buyer would actually be sent, and the service fee kept from it
     # when this group's rule puts that fee on the buyer.
-    terms = Ticketing::RefundTerms.for(item, covered: [ remaining, 0 ].max)
+    terms = Ticketing::RefundTerms.for(item, covered: [ remaining, 0 ].max, remaining: [ remaining, 0 ].max)
     status = if refunds.any? { |refund| refund.status == "pending" }
       "pending"
     elsif Time.current >= deadline
@@ -855,7 +855,7 @@ class Api::V1::TicketsController < Api::BaseController
     end
     { status: status, deadline: deadline, timezone: deadline.time_zone.tzinfo.name,
       amount: terms.payout, currency: item.currency || (item.payment_provider == "wechat" ? "cny" : "usd"),
-      fee_amount: terms.bearer == "buyer" ? terms.fee : 0, fee_percent: Ticketing::RefundTerms.fee_percent,
+      fee_amount: terms.bearer == "buyer" ? terms.fee : 0, fee_percent: item.fee_rates.percent,
       payment_provider: item.payment_provider }
   end
   private :fiat_refund_enabled?, :self_service_cancellation
@@ -945,23 +945,24 @@ class Api::V1::TicketsController < Api::BaseController
 
     scope = TicketItem.where(event_id: params[:event_id], status: %w[succeeded partially_refunded])
     breakdown = scope.group(:payment_provider, :currency).sum(:amount)
-    # Refunds netted per rail+currency so a partially-refunded WeChat order's
-    # ORIGINAL charge doesn't inflate withdrawable_amount — gross_amount
-    # itself stays un-netted on purpose, matching how the order list below
-    # always shows an order's original amount (refund history is separate).
-    refunded = Refund.joins(:ticket_item)
-                      .merge(scope)
-                      .where(status: "succeeded")
-                      .group("ticket_items.payment_provider", "ticket_items.currency")
-                      .sum(:amount)
-
+    # A fully refunded event can still owe organizer-paid fees, even when
+    # there are no remaining live orders to create the currency row.
+    TicketItem.where(event_id: params[:event_id], status: "refunded", payment_provider: "wechat")
+      .joins(:refunds).where(refunds: { fee_bearer: "organizer", status: %w[pending succeeded] })
+      .distinct.pluck("ticket_items.currency").each { |currency| breakdown[["wechat", currency]] ||= 0 }
     summary = breakdown.map do |(provider, currency), gross_amount|
       entry = { payment_provider: provider, currency: currency, gross_amount: gross_amount }
       if provider == "wechat"
-        net_amount = gross_amount - refunded[[ provider, currency ]].to_i
-        entry[:wechat_fee_pct] = 1
-        entry[:sola_fee_pct] = 3
-        entry[:withdrawable_amount] = net_amount * Withdrawal::NET_NUM / Withdrawal::NET_DEN
+        orders = TicketItem.where(event_id: params[:event_id], currency: currency, payment_provider: provider,
+          status: %w[succeeded partially_refunded refunded])
+        rates = orders.distinct.pluck(:wechat_fee_bps, :platform_fee_bps)
+        if rates.one?
+          entry[:wechat_fee_pct] = (rates.first[0] || WechatFeeRule::ORIGINAL.wechat_bps) / 100.0
+          entry[:sola_fee_pct] = (rates.first[1] || WechatFeeRule::ORIGINAL.platform_bps) / 100.0
+        end
+        totals = Withdrawal.order_totals(orders)
+        entry[:fee_amount] = totals[:service_fee] + totals[:refund_fees]
+        entry[:withdrawable_amount] = totals[:net]
       end
       entry
     end

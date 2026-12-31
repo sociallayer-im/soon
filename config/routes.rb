@@ -78,6 +78,9 @@ Rails.application.routes.draw do
       get "activities/:id/review", to: "activities#review"
       resources :content_reports, only: [:create]
       get "admin/stats/weekly", to: "admin_stats#weekly"
+      get "admin/fee_settings", to: "admin_fee_settings#show"
+      patch "admin/fee_settings", to: "admin_fee_settings#update"
+      get "admin/fee_settings/groups", to: "admin_fee_settings#groups"
       get "admin/content_reports", to: "admin_content_reports#index"
       post "admin/content_reports/:id/review", to: "admin_content_reports#review"
       post "admin/content_reports/:id/restore", to: "admin_content_reports#restore"
