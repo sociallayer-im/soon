@@ -8,15 +8,17 @@ class Api::V1::CampaignsController < Api::BaseController
     scope = Campaign.publicly_visible
     if ActiveModel::Type::Boolean.new.cast(params[:mine])
       return render_error("Unauthorized", status: :unauthorized) unless current_user
-      managed = Membership.active.where(user_id: current_user.id, role: %w[owner manager]).select(:group_id)
-      scope = Campaign.where(owner_id: current_user.id).or(Campaign.where(group_id: managed))
+      scope = Campaign.where(owner_id: current_user.id)
     end
     scope = scope.where(group_id: Group.resolve!(params[:group_id]).id) if params[:group_id].present?
+    scope = scope.where(owner_id: params[:owner_id]) if params[:owner_id].present?
     if params[:city].present?
       events = Event.visible_to(current_user).where(group_id: DiscoveryCity.groups_in(params[:city]).select(:id))
       scope = scope.where(id: CampaignEvent.where(event_id: events.select(:id)).select(:campaign_id))
     end
-    render_collection scope.order(created_at: :desc), blueprint: CampaignBlueprint, current_user: current_user
+    records, meta = paginate(scope.includes(:group).order(created_at: :desc, id: :desc))
+    meta = meta.merge(owner_id: params[:owner_id]) if params[:owner_id].present?
+    render json: {data: CampaignBlueprint.render_as_hash(records, current_user: current_user), meta: meta}
   end
 
   def show
@@ -42,20 +44,27 @@ class Api::V1::CampaignsController < Api::BaseController
     authorize @campaign
     # The owning group and author are immutable.
     @campaign.with_lock do
+      authorize @campaign
+      if params.dig(:campaign, :expected_version).present? && params.dig(:campaign, :expected_version) != @campaign.updated_at.iso8601(6)
+        return render_error("专题已更新，请重新打开后再编辑", status: :conflict)
+      end
       @campaign.assign_attributes(campaign_params.except(:event_ids, :positions, :group_id))
       @campaign.assign_attributes(review_status: "pending", review_reason: nil, reviewed_at: nil, reviewed_by_id: nil)
       persist_campaign!
       log = @campaign.campaign_review_logs.create!(reviewer: current_user, decision: "resubmitted")
-      ReviewNotifications.submitted(@campaign, applicant: current_user, cycle: log.id)
+      ReviewNotifications.submitted(@campaign, applicant: current_user, cycle: log.id, note: params[:revision_note].to_s.strip.first(500))
     end
-    render json: CampaignBlueprint.render(@campaign.reload, current_user: current_user)
+    render json: CampaignBlueprint.render_as_hash(@campaign.reload, current_user: current_user).merge(revision_note: params[:revision_note].to_s.strip.first(500))
   rescue ActiveRecord::RecordInvalid => e
     render_error(e.record.errors.full_messages.join(", "))
   end
 
   def destroy
     authorize @campaign
-    @campaign.destroy!
+    @campaign.with_lock do
+      authorize @campaign
+      @campaign.destroy!
+    end
     head :no_content
   end
 

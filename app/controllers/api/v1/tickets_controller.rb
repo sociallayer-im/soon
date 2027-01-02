@@ -884,7 +884,9 @@ class Api::V1::TicketsController < Api::BaseController
     mine = ActiveModel::Type::Boolean.new.cast(params[:mine])
     if mine
       user = current_user
-      items = TicketItem.where(user_id: user.id, event_id: params[:event_id])
+      history = params[:scope] == "history"
+      items = TicketItem.where(user_id: user.id)
+      items = items.where(event_id: params[:event_id]) unless history
     elsif params[:profile_handle].present?
       user = User.find_by(name: params[:profile_handle])
       return render_error("user not found") unless user
@@ -898,8 +900,8 @@ class Api::V1::TicketsController < Api::BaseController
     end
     items = items.where(status: params[:status]) if params[:status].present?
 
-    manager = event_manager?(params[:event_id])
-    paged = params[:page].present? || params[:limit].present?
+    manager = !history && event_manager?(params[:event_id])
+    paged = history || params[:page].present? || params[:limit].present?
 
     if (mine || params[:profile_handle].present?) && user.id == current_user.id
       # Your own orders always carry the ticket's title and the payment
@@ -913,17 +915,18 @@ class Api::V1::TicketsController < Api::BaseController
       own_items = own_items.order(created_at: :desc, id: :desc)
       row = ->(item) {
         TicketItemBlueprint.render_as_hash(item, view: view, viewer: current_user).merge(
-          self_service_cancellation: self_service_cancellation(item)
+          event_id: item.event_id, event_title: item.event&.title, self_service_cancellation: self_service_cancellation(item)
         )
       }
       return render json: own_items.map(&row) unless paged
 
       pagy = Pagy::Offset.new(count: own_items.count(:all), page: params.fetch(:page, 1).to_i,
         limit: [ [ params.fetch(:limit, PAGY_DEFAULT_LIMIT).to_i, 1 ].max, PAGY_MAX_LIMIT ].min)
-      return render json: { data: pagy.records(own_items).map(&row), meta: pagy_metadata(pagy) }
+      return render json: { data: pagy.records(own_items).map(&row), meta: history ? pagy_metadata(pagy).merge(scope: "history") : pagy_metadata(pagy) }
     end
 
     if manager
+      items = items.joins(:refund_requests).where(refund_requests: {id: params[:refund_request_id]}) if params[:refund_request_id].present?
       scope = items.includes(:user, :ticket, :event, :refund_requests, refunds: :requested_by, ticketing_activities: :actor)
                    .order(created_at: :desc, id: :desc)
       return render_collection(scope, blueprint: TicketItemBlueprint, view: :order_detail, viewer: current_user) if paged

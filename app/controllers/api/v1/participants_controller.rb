@@ -401,6 +401,7 @@ class Api::V1::ParticipantsController < Api::BaseController
   # Deliberately NOT registered_at, which is the RSVP timestamp: sharing one
   # column made every registrant look checked in.
   def check_in
+    return render_error("活动已取消或正在取消", status: :conflict) if @event.cancellation_started?
     authorize @event, :update?
     # A waitlisted participant has not been assigned a seat.
     seated = @event.participants.active.where.not(status: "waitlisted")
@@ -445,6 +446,7 @@ class Api::V1::ParticipantsController < Api::BaseController
   # attendee — seated and paid, or free — gets a token; anyone else gets
   # their registration and orders back with token: nil.
   def ticket_pass
+    return render_error("活动已取消或正在取消", status: :conflict) if @event.cancellation_started?
     participant = @event.participants.active.find_by(user: current_user)
     if !participant&.confirmed_public? && team_member?(current_user.id)
       token = Rails.application.message_verifier(TICKET_PASS_VERIFIER).generate(

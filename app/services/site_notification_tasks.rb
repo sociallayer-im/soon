@@ -10,7 +10,7 @@ class SiteNotificationTasks
     refund_events = Event.where(owner_id: user.id).or(Event.where(id: EventRole.where(item_type: "User", item_id: user.id, role: "co_host").select(:event_id)))
     refundable = TicketItem.where(event_id: refund_events.select(:id)).or(TicketItem.where(ticket_type: "group", group_id: user.memberships.active.where(role: "owner").select(:group_id)))
     scopes = {
-      "event_review"=>Event.where(status: "pending", group_id: managed),
+      "event_review"=>Event.where(status: "pending", group_id: managed).where("events.end_time > ?", Time.current),
       "participant_review"=>Participant.where(status: "pending", event_id: editable.where("events.status IS NULL OR events.status NOT IN (?)", %w[cancelled archived draft]).select(:id)),
       "group_request"=>GroupInvite.where(group_id: managed, status: "requesting").where("expires_at IS NULL OR expires_at > ?", Time.current),
       "refund_request"=>RefundRequest.where(status: "requested", ticket_item_id: refundable.where.not(event_id: nil).select(:id))
@@ -54,7 +54,7 @@ class SiteNotificationTasks
     when "event_review" then ["活动等待发布审核", item.title, "event-detail", item.id]
     when "participant_review" then ["报名申请待审核", "#{item.user.nickname.presence || item.user.name.presence || 'Surf 成员'} 申请参加「#{item.event.title}」", "event-detail", item.event_id]
     when "group_request" then ["加入群组申请待审核", "#{item.receiver&.nickname.presence || item.receiver&.name.presence || 'Surf 成员'} 申请加入「#{item.group.nickname.presence || item.group.name}」", "group-detail", item.group_id]
-    when "refund_request" then ["退出与退款申请待处理", item.ticket_item.event.title, "orders", item.ticket_item.event_id]
+    when "refund_request" then ["退出与退款申请待处理", "#{item.ticket_item.event.title} · 申请尾号 #{item.id.to_s.last(5)}", "orders", item.ticket_item.event_id]
     end
     {id: "#{kind}:#{item.id}", kind: kind, resource_id: item.id, title: title, body: body,
       created_at: item.created_at.iso8601, target: {page: page, id: id}, event_id: item.try(:event_id), group_id: item.try(:group_id)}

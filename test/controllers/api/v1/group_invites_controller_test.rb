@@ -336,14 +336,17 @@ class Api::V1::GroupInvitesControllerTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_entity
   end
 
-  test "request_invite rejects a duplicate pending request" do
+  test "request_invite returns a duplicate pending request" do
     user = create_user
     group = create_group
 
     post "/api/v1/groups/#{group.id}/group_invites/request_invite", headers: auth_headers(user)
     assert_response :created
+    first_id = json_response.fetch("id")
     post "/api/v1/groups/#{group.id}/group_invites/request_invite", headers: auth_headers(user)
-    assert_response :unprocessable_entity
+    assert_response :success
+    assert_equal first_id, json_response.fetch("id")
+    assert_equal 1, group.group_invites.where(status: "requesting").count
   end
 
   test "request_invite sets a 30-day expiry" do

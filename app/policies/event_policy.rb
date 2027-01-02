@@ -120,7 +120,7 @@ class EventPolicy < ApplicationPolicy
   # role: "manager", a value that has never existed in the data, which
   # silently revoked every co-host's edit access.
   def update?  = private_track_access? && (owner?(record) || group_admin?(record.group) || event_co_host?(record))
-  def destroy? = owner?(record) || group_admin?(record.group)
+  def destroy? = update?
 
   # Tickets, coupons and the event's list of roles. Everyone who may edit the
   # event except a speaker: a speaker keeps the page they speak on up to date

@@ -65,4 +65,16 @@ class Api::V1::EventTicketPassTest < ActionDispatch::IntegrationTest
     assert_nil @participant.reload.checked_in_at
   end
 
+  test "cancellation blocks both existing passes and new credentials" do
+    get "#{@base}/ticket_pass", headers: auth_headers(@attendee)
+    token = response.parsed_body.fetch("token")
+    %w[cancelling cancelled].each do |status|
+      @event.update_columns(status: status)
+      get "#{@base}/ticket_pass", headers: auth_headers(@attendee)
+      assert_response :conflict
+      post "#{@base}/check_in", params: {token: token}, headers: auth_headers(@owner)
+      assert_response :conflict
+      assert_nil @participant.reload.checked_in_at
+    end
+  end
 end

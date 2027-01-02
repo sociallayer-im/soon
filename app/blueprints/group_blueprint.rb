@@ -124,6 +124,10 @@ class GroupBlueprint < Blueprinter::Base
     end
     # The signed-in viewer's own row (role, expiry, admin_notification, teams);
     # null for a non-member, absent for an anonymous request.
+    field :join_requested, if: ->(_n, _g, opts) { opts[:viewer_id].present? } do |group, opts|
+      group.group_invites.where(receiver_id: opts[:viewer_id], status: "requesting")
+        .where("expires_at IS NULL OR expires_at > ?", Time.current).exists?
+    end
     association :current_membership, blueprint: MembershipBlueprint,
       if: ->(_n, _g, options) { options[:viewer_id].present? } do |group, options|
       group.memberships.includes(user: :teams).find_by(user_id: options[:viewer_id])

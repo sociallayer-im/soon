@@ -30,6 +30,9 @@ class Api::V1::WithdrawalsControllerTest < ActionDispatch::IntegrationTest
       travel_to Time.zone.parse("2026-11-05 12:00") do
         @group.withdrawals.create!(user: @owner, amount: 100, currency: "cny", status: "rejected",
           bank_name: "Bank", bank_account_number: "123", bank_account_name: "Owner")
+        eligibility = Withdrawal.breakdown(@group)
+        assert_not eligibility[:can_withdraw]
+        assert_equal Time.zone.parse("2026-11-09 00:00"), eligibility[:next_eligible_at]
         assert_no_difference "Withdrawal.count" do
           post "/api/v1/withdrawals", params: {group_id: @group.id, bank_name: "Bank", bank_account_number: "123", bank_account_name: "Owner"}, headers: auth_headers(@manager)
         end
@@ -37,6 +40,7 @@ class Api::V1::WithdrawalsControllerTest < ActionDispatch::IntegrationTest
         assert_includes response.body, "每周只能申请"
       end
       travel_to Time.zone.parse("2026-11-09 00:00") do
+        assert Withdrawal.breakdown(@group)[:can_withdraw]
         post "/api/v1/withdrawals", params: {group_id: @group.id, bank_name: "Bank", bank_account_number: "123", bank_account_name: "Owner"}, headers: auth_headers(@manager)
         assert_response :created
       end

@@ -29,7 +29,7 @@ class ReviewNotifications
     end
   end
 
-  def self.submitted(record, applicant:, cycle: nil)
+  def self.submitted(record, applicant:, cycle: nil, note: nil)
     return unless applicant && LABELS.key?(record.class.name) && pending?(record)
     cycle ||= record.updated_at.iso8601(6)
     key = "review-submitted:#{record.class.name}:#{record.id}:#{cycle}:#{applicant.id}"
@@ -49,8 +49,9 @@ class ReviewNotifications
       order = record.ticket_item
       review.merge!(amount: order.amount - order.refunds.where(status: "succeeded").sum(:amount), currency: order.currency, application_reason: record.reason)
     end
+    suffix = note.present? ? " 修改说明：#{note}" : ""
     receipt = SiteNotifications.emit(receiver: applicant, item: record, actor: applicant, allow_self: true,
-      action: "review_submitted", title: "#{label}已提交审核", body: "「#{title(record)}」已提交，等待管理员处理。点击查看审核详情。", key: key,
+      action: "review_submitted", title: "#{label}已提交审核", body: "「#{title(record)}」已提交，等待管理员处理。点击查看审核详情。#{suffix}", key: key,
       payload: {review: review})
     if record.is_a?(Campaign) || record.is_a?(Group) || record.is_a?(Event)
       reviewers = if record.is_a?(Event)
@@ -60,7 +61,7 @@ class ReviewNotifications
       end
       reviewers.where(active: true).find_each do |reviewer|
         SiteNotifications.emit(receiver: reviewer, item: record, actor: applicant,
-          action: "review_requested", title: "#{label}等待审核", body: "「#{title(record)}」已提交，请查看并处理。",
+          action: "review_requested", title: "#{label}等待审核", body: "「#{title(record)}」已提交，请查看并处理。#{suffix}",
           key: "review-requested:#{receipt.id}:#{reviewer.id}")
       end
     end
@@ -128,7 +129,9 @@ class ReviewNotifications
     item = notice.item
     if review["status"] == "pending"
       review["status"] = "withdrawn" unless item
-      if item.is_a?(GroupInvite) && item.expired?
+      if item.is_a?(Event) && item.end_time&.past?
+        review.merge!("status"=>"expired", "reason"=>"活动已结束，审批已失效。")
+      elsif item.is_a?(GroupInvite) && item.expired?
         review.merge!("status"=>"expired", "reviewed_at"=>item.expires_at.iso8601, "reason"=>"申请已超过有效期，请重新申请。")
       end
     end

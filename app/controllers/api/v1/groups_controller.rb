@@ -148,10 +148,10 @@ class Api::V1::GroupsController < Api::BaseController
       return render_error("仅已拒绝的申请可重新提交", status: :conflict) unless @group.review_status == "rejected"
       @group.group_review_logs.create!(reviewer: current_user, decision: "resubmitted", reason: @group.review_reason)
       @group.update!(review_status: "pending", active: false, review_reason: nil, reviewed_at: nil, reviewed_by_id: nil)
-      ReviewNotifications.submitted(@group, applicant: current_user)
+      ReviewNotifications.submitted(@group, applicant: current_user, note: params[:revision_note].to_s.strip.first(500))
     end
     GroupRegisteredMailJob.perform_later(group_id: @group.id)
-    render json: GroupBlueprint.render(@group, view: :detail)
+    render json: GroupBlueprint.render_as_hash(@group, view: :detail).merge(revision_note: params[:revision_note].to_s.strip.first(500))
   end
 
   def update

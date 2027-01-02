@@ -1,5 +1,7 @@
 class Api::V1::GroupInvitesController < Api::BaseController
   before_action :set_group, except: %i[pending show]
+  before_action :require_open_group, only: %i[create request_invite send_with_code accept accept_with_code accept_request]
+  around_action :serialize_request, only: %i[request_invite create send_with_code]
   before_action :set_invite, only: %i[destroy accept accept_request revoke]
 
   rescue_from ActiveRecord::RecordInvalid do |e|
@@ -25,6 +27,7 @@ class Api::V1::GroupInvitesController < Api::BaseController
     invites = GroupInvite.pending_for_email(current_user.email).or(addressed).includes(:group, :sender)
                          .sort_by { |invite| [-GroupInvite::ROLE_RANK.fetch(invite.role), -invite.created_at.to_f, invite.id] }
                          .select do |invite|
+      next false unless invite.available_for_membership?
       next true unless invite.membership_only?
 
       current_rank = GroupInvite::ROLE_RANK.fetch(roles[invite.group_id], -1)
@@ -69,8 +72,8 @@ class Api::V1::GroupInvitesController < Api::BaseController
     authorize @group, :update?, policy_class: GroupPolicy
 
     role = params[:role].presence || "member"
-    if role == "owner" && !group_owner?
-      return render_error("only an owner can grant the owner role", status: :forbidden)
+    if role == "owner"
+      return render_error("群组仅允许一位群主，暂不支持交接", status: :forbidden)
     end
     receivers = params[:receivers]
     unless receivers.is_a?(Array) && receivers.present?
@@ -104,6 +107,7 @@ class Api::V1::GroupInvitesController < Api::BaseController
   def accept
     @group.with_lock do
       @invite.reload(lock: true)
+      return render_error("邀请已失效") if @invite.role == "owner" || !@group.active? || @group.review_status != "approved"
       unless @invite.accepted? && @invite.receiver_id == current_user.id
         recipient = @invite.receiver_id == current_user.id || @invite.email_recipient?(current_user.email)
         unless @invite.sending? && recipient
@@ -126,6 +130,7 @@ class Api::V1::GroupInvitesController < Api::BaseController
     authorize @group, :update?, policy_class: GroupPolicy
     @group.with_lock do
       @invite.reload(lock: true)
+      return render_error("邀请已失效") if @invite.role == "owner" || !@group.active? || @group.review_status != "approved"
       return render_error("invite is not a pending request", status: :conflict) unless @invite.status == "requesting"
       return render_error("request expired") if @invite.expired?
 
@@ -145,7 +150,7 @@ class Api::V1::GroupInvitesController < Api::BaseController
     end
     pending = GroupInvite.find_by(group: @group, receiver_id: current_user.id, status: "requesting")
     if pending
-      return render_error("request already pending") unless pending.expired?
+      return render(json: GroupInviteBlueprint.render(pending)) unless pending.expired?
       pending.update(status: "cancelled")
     end
 
@@ -161,8 +166,8 @@ class Api::V1::GroupInvitesController < Api::BaseController
     authorize @group, :update?, policy_class: GroupPolicy
 
     role = params[:role].presence || "member"
-    if role == "owner" && !group_owner?
-      return render_error("only an owner can grant the owner role", status: :forbidden)
+    if role == "owner"
+      return render_error("群组仅允许一位群主，暂不支持交接", status: :forbidden)
     end
     code = SecureRandom.alphanumeric(8).upcase
     invite = GroupInvite.create(
@@ -185,6 +190,7 @@ class Api::V1::GroupInvitesController < Api::BaseController
     @group.with_lock do
       return render_error("membership exists") if @group.memberships.exists?(user_id: current_user.id)
 
+      return render_error("邀请已失效") if invite.role == "owner" || !@group.active? || @group.review_status != "approved"
       @group.add_member(current_user.id, invite.role)
       GroupInvite.clear_redundant_membership_invites!(@group, current_user)
     end
@@ -194,6 +200,17 @@ class Api::V1::GroupInvitesController < Api::BaseController
   end
 
   private
+
+  def serialize_request(&block)
+    @group.with_lock do
+      require_open_group
+      block.call unless performed?
+    end
+  end
+
+  def require_open_group
+    render_error("群组尚未开放", status: :forbidden) unless @group.active? && @group.review_status == "approved"
+  end
 
   # Returns false when `from` is given and the invite has already moved on.
   def record_invite_end!(status, from: nil)

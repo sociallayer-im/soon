@@ -245,6 +245,7 @@ class Api::V1::EventsController < Api::BaseController
     authorize @event
     @event.with_lock do
       return render_error("event is not pending approval", status: :conflict) unless @event.status == "pending"
+      return render_error("活动已过期", status: :conflict) unless @event.end_time&.future?
       @event.update!(status: "published")
     end
     render json: EventBlueprint.render(@event)

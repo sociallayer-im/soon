@@ -1593,4 +1593,18 @@ class Api::V1::TicketsControllerTest < ActionDispatch::IntegrationTest
   ensure
     ENV.delete("NEXT_TOKEN")
   end
+  test "buyer history spans events without registrations and excludes other buyers" do
+    buyer = create_user
+    [@event, create_event(group: @group, owner: @owner)].each do |event|
+      ticket = create_ticket(event: event)
+      [buyer, @owner].each do |user|
+        TicketItem.create!(ticket: ticket, event: event, user: user, ticket_type: "event", status: "refunded", amount: 100, currency: "cny", payment_provider: "wechat")
+      end
+    end
+    get "/api/v1/tickets/list", params: {mine: true, scope: "history", include_refunds: true}, headers: auth_headers(buyer)
+    assert_response :success
+    assert_equal "history", json_response.dig("meta", "scope")
+    assert_equal 2, json_response.fetch("data").pluck("event_id").uniq.size
+    assert_equal [buyer.id], json_response.fetch("data").pluck("user_id").uniq
+  end
 end

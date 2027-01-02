@@ -66,6 +66,10 @@ class GroupInvite < ApplicationRecord
   # account (or an unbound phone) can be accepted long after they became a
   # manager or owner through some other path, and add_member overwrites the
   # role unconditionally. Keep whichever role ranks higher.
+  def available_for_membership?
+    role != "owner" && group.active? && group.review_status == "approved"
+  end
+
   def accept!(user)
     transaction do
       existing = group.memberships.active.where(active: [true, nil]).find_by(user_id: user.id)
@@ -85,7 +89,7 @@ class GroupInvite < ApplicationRecord
   # already changed hands for a ticket, but a plain invite is still a choice.
   def self.auto_accept_ticket_invites_for(user)
     return unless user.email.present?
-    pending_for_email(user.email).where.not(ticket_id: nil).find_each { |invite| invite.accept!(user) }
+    pending_for_email(user.email).where.not(ticket_id: nil).find_each { |invite| invite.accept!(user) if invite.available_for_membership? }
   end
 
   # Phone invites auto-accept UNCONDITIONALLY, ticket or not — the opposite of
@@ -101,7 +105,7 @@ class GroupInvite < ApplicationRecord
       # This runs INSIDE sign-in (verify_phone_code / bind_phone). One broken
       # invite must not lock the account out of logging in forever — it stays
       # pending for a retry on the next sign-in instead.
-      invite.accept!(user)
+      invite.accept!(user) if invite.available_for_membership?
     rescue StandardError => e
       Rails.logger.error("[group_invite] phone auto-accept failed for invite #{invite.id}: #{e.message}")
     end

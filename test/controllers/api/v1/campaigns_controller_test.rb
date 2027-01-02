@@ -181,4 +181,19 @@ class Api::V1::CampaignsControllerTest < ActionDispatch::IntegrationTest
     assert_equal order, campaign.campaign_events.order(:position).pluck(:event_id)
     assert_equal order, campaign.positions
   end
+  test "other managers cannot edit another author's campaign and stale changes conflict" do
+    create_campaign
+    id = json_response.fetch("id")
+    manager = create_user
+    @group.add_member(manager.id, "manager")
+    campaign = Campaign.find(id)
+    assert_not CampaignPolicy.new(manager, campaign).update?
+    assert_not CampaignPolicy.new(manager, campaign).destroy?
+    assert CampaignPolicy.new(create_user(admin: true), campaign).update?
+    get "/api/v1/campaigns", params: {mine: true}, headers: auth_headers(manager)
+    assert_empty json_response.fetch("data")
+    patch "/api/v1/campaigns/#{id}", params: {campaign: {title: "stale", expected_version: "old"}}, headers: auth_headers(@owner), as: :json
+    assert_response :conflict
+    assert_equal "approved", campaign.reload.review_status
+  end
 end

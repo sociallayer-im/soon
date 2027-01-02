@@ -163,12 +163,16 @@ class Withdrawal < ApplicationRecord
     # Never more than the group has overall: fees owed on a refunded upcoming
     # event come out of what has already settled.
     withdrawable = [ settled[:net], total[:net] ].min
+    start = Time.use_zone("Asia/Shanghai") { Time.current.beginning_of_week(:monday) }
+    limited = where(group: group, created_at: start...).exists?
     {
       currency: currency,
       gross_amount: total[:gross],
       refunded_amount: total[:refunded],
       refunding_amount: total[:refunding],
       fee_amount: total[:service_fee],
+      can_withdraw: !limited && withdrawable > pending + completed,
+      next_eligible_at: limited ? start + 1.week : nil,
       fee_percent: rates.percent, wechat_fee_bps: rates.wechat_bps, platform_fee_bps: rates.platform_bps,
       refund_fee_amount: total[:refund_fees],
       refund_fee_mode: group.wechat_refund_fee_mode,

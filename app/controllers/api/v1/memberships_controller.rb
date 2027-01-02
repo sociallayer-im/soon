@@ -73,7 +73,7 @@ class Api::V1::MembershipsController < Api::BaseController
   def create
     authorize @group, :manage?
     role = params[:role].presence || "member"
-    return render_error("only an owner can grant the owner role", status: :forbidden) if role == "owner" && !group_owner?
+    return render_error("群组仅允许一位群主，暂不支持交接", status: :forbidden) if role == "owner"
 
     user = User.find(params[:user_id])
     if @group.memberships.exists?(user_id: user.id)
@@ -108,6 +108,7 @@ class Api::V1::MembershipsController < Api::BaseController
 
       # Only an owner may grant the owner role or modify an existing owner's role,
       # so an admin can't self-promote to owner or demote the owner.
+      return render_error("仅允许一位群主", status: :forbidden) if new_role == "owner" && membership.role != "owner"
       if (new_role == "owner" || membership.role == "owner") && !group_owner?
         return render_error("only an owner can change owner-level roles", status: :forbidden)
       end

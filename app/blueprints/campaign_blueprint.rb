@@ -1,5 +1,7 @@
 class CampaignBlueprint < Blueprinter::Base
   identifier :id
+  field(:version) { |campaign| campaign.updated_at.iso8601(6) }
+  field(:group_name) { |campaign| campaign.group.nickname.presence || campaign.group.name }
   fields :group_id, :owner_id, :title, :kicker, :introduction, :media,
     :resource_links, :status, :review_status, :created_at, :updated_at
   field :cover_url do |campaign|
